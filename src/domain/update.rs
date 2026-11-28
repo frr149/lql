@@ -7,7 +7,8 @@
 //! before != after — the 27-nov "✓ KC-223 Backlog → Backlog" for a title
 //! change cannot be printed.
 
-use crate::order::NonEmpty;
+use crate::domain::ids::{LabelId, ProjectRef, StateId, TeamId};
+use crate::order::{NonEmpty, Target};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -58,17 +59,41 @@ impl Priority {
     }
 }
 
+/// Where an issue goes when it enters a project: the default (D2: last) or
+/// a position the user asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlacementRequest {
+    DefaultLast,
+    At(Target),
+}
+
+impl PlacementRequest {
+    pub fn target(&self) -> Target {
+        match self {
+            PlacementRequest::DefaultLast => Target::Last,
+            PlacementRequest::At(t) => t.clone(),
+        }
+    }
+}
+
+/// Moving to a project always carries its placement (M10): a project change
+/// without a position cannot be built.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ProjectChange {
+    Into { project: ProjectRef, placement: PlacementRequest },
+}
+
 /// One requested change, already resolved to Linear ids at the border.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FieldChange {
     Title(String),
     Description(String),
-    State { id: String },
+    State { id: StateId },
     Priority(Priority),
-    Project { id: String },
+    Project(ProjectChange),
     Due(DueChange),
-    Labels { ids: Vec<String> },
-    Team { id: String },
+    Labels { ids: Vec<LabelId> },
+    Team { id: TeamId },
 }
 
 impl FieldChange {
@@ -76,13 +101,17 @@ impl FieldChange {
         match self {
             FieldChange::Title(t) => input["title"] = json!(t),
             FieldChange::Description(d) => input["description"] = json!(d),
-            FieldChange::State { id } => input["stateId"] = json!(id),
+            FieldChange::State { id } => input["stateId"] = json!(id.as_str()),
             FieldChange::Priority(p) => input["priority"] = json!(p.to_linear()),
-            FieldChange::Project { id } => input["projectId"] = json!(id),
+            FieldChange::Project(ProjectChange::Into { project, .. }) => {
+                input["projectId"] = json!(project.id.as_str())
+            }
             FieldChange::Due(DueChange::Set(d)) => input["dueDate"] = json!(d),
             FieldChange::Due(DueChange::Clear) => input["dueDate"] = Value::Null,
-            FieldChange::Labels { ids } => input["labelIds"] = json!(ids),
-            FieldChange::Team { id } => input["teamId"] = json!(id),
+            FieldChange::Labels { ids } => {
+                input["labelIds"] = json!(ids.iter().map(LabelId::as_str).collect::<Vec<_>>())
+            }
+            FieldChange::Team { id } => input["teamId"] = json!(id.as_str()),
         }
     }
 }
@@ -100,6 +129,14 @@ impl UpdateRequest {
                 .to_string()
         })
     }
+    /// The project change, if one was requested.
+    pub fn project_change(&self) -> Option<&ProjectChange> {
+        self.changes.iter().find_map(|c| match c {
+            FieldChange::Project(p) => Some(p),
+            _ => None,
+        })
+    }
+
     pub fn input(&self) -> Value {
         let mut input = json!({});
         for c in &self.changes {

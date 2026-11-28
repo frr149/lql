@@ -28,7 +28,10 @@ pub(crate) fn update_output(
     config: &Config,
     opts: &UpdateOpts,
 ) -> Result<String, String> {
-    use crate::domain::update::{DueChange, FieldChange, Priority, UpdateRequest, diff};
+    use crate::domain::ids::{LabelId, ProjectId, ProjectRef, StateId, TeamId};
+    use crate::domain::update::{
+        DueChange, FieldChange, PlacementRequest, Priority, ProjectChange, UpdateRequest, diff,
+    };
     let meta = LinearMeta::fetch(client)?;
     let explicit_target = opts.position.target();
     if opts.project.is_none() && explicit_target.is_some() {
@@ -51,7 +54,7 @@ pub(crate) fn update_output(
     // Every requested change, resolved to Linear ids at the border (M10).
     let mut changes = Vec::new();
     if let Some(ref target_team_key) = opts.team {
-        changes.push(FieldChange::Team { id: meta.find_team(target_team_key)?.id.clone() });
+        changes.push(FieldChange::Team { id: TeamId::from_linear(meta.find_team(target_team_key)?.id.clone()) });
     }
     if let Some(ref state_str) = opts.state {
         let effective_team = match opts.team {
@@ -59,34 +62,35 @@ pub(crate) fn update_output(
             None => team,
         };
         let state = meta.find_state_for_mutation(effective_team, state_str, &config.state_aliases)?;
-        changes.push(FieldChange::State { id: state.id.clone() });
+        changes.push(FieldChange::State { id: StateId::from_linear(state.id.clone()) });
     }
     if let Some(ref prio) = opts.priority {
         let p = cli::normalize_priority(prio, &config.priority_aliases)?;
         changes.push(FieldChange::Priority(Priority::from_linear(u64::from(p))));
     }
-    let mut project_ref = None;
     if let Some(ref project_name) = opts.project {
         let project = meta.find_project(team, project_name)?;
-        changes.push(FieldChange::Project { id: project.id.clone() });
-        project_ref = Some(crate::domain::ids::ProjectRef {
-            id: crate::domain::ids::ProjectId::from_linear(project.id.clone()),
-            name: project.name.clone(),
-        });
+        changes.push(FieldChange::Project(ProjectChange::Into {
+            project: ProjectRef {
+                id: ProjectId::from_linear(project.id.clone()),
+                name: project.name.clone(),
+            },
+            placement: explicit_target.clone().map_or(PlacementRequest::DefaultLast, PlacementRequest::At),
+        }));
     }
     // Labels (additive). Current labels are preserved by ID. Re-resolving them by
     // name would be lossy (issueUpdate.labelIds replaces). See /types V8b.
     if let Some(ref label_names) = opts.label {
-        let mut ids: Vec<String> = issue["labels"]["nodes"]
+        let mut ids: Vec<LabelId> = issue["labels"]["nodes"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|l| l["id"].as_str().map(str::to_string))
+            .filter_map(|l| l["id"].as_str().map(LabelId::from_linear))
             .collect();
         for name in label_names {
-            let label = meta.find_label_for_team(team, name)?;
-            if !ids.contains(&label.id) {
-                ids.push(label.id.clone());
+            let label = LabelId::from_linear(meta.find_label_for_team(team, name)?.id.clone());
+            if !ids.contains(&label) {
+                ids.push(label);
             }
         }
         changes.push(FieldChange::Labels { ids });
@@ -123,12 +127,20 @@ pub(crate) fn update_output(
     let after = data["issueUpdate"]["issue"].clone();
     let outcome = diff(&issue, &after);
 
-    let placement = match &project_ref {
-        Some(project) => {
+    // Placement derives from the project change itself (M10). An issue that
+    // was already in that project is not moved unless a position was asked.
+    let before_project = issue["project"]["id"].as_str().map(str::to_string);
+    let placement = match request.project_change() {
+        Some(ProjectChange::Into { project, placement }) => {
             let k: crate::domain::ids::IssueKey = key.parse()?;
-            let target = explicit_target.unwrap_or(crate::order::Target::Last);
-            let mut reports = crate::order::place_existing(client, project, &[k], &target)?;
-            crate::order::Placement::Placed(reports.remove(0))
+            let stays = before_project.as_deref() == Some(project.id.as_str())
+                && *placement == PlacementRequest::DefaultLast;
+            let report = if stays {
+                crate::order::confirm(client, project, &k)?
+            } else {
+                crate::order::place_existing(client, project, &[k], &placement.target())?.remove(0)
+            };
+            crate::order::Placement::Placed(report)
         }
         None => crate::order::Placement::NoProject,
     };
@@ -375,5 +387,20 @@ mod tests {
         let k = fake.add_issue("x", None, 0.0);
         assert!(upd(&fake, &[&k]).unwrap_err().contains("No changes specified"));
         assert_eq!(fake.mutation_count(), 0);
+    }
+
+    // Review finding (improve #3): `--project P` for an issue already in P
+    // does not move it (unless a position is asked) and says where it is.
+    #[test]
+    fn test_update_project_already_there_is_not_moved() {
+        let fake = FakeLinear::new();
+        let p = fake.add_project("P");
+        let a = fake.add_issue("a", Some(&p), 0.0);
+        let b = fake.add_issue("b", Some(&p), 1.0);
+        let out = upd(&fake, &[&a, "--project", "P", "--title", "a2"]).unwrap();
+        assert_eq!(fake.order_of(&p), [a.clone(), b.clone()]);
+        assert!(out.contains("updated: title") && out.contains("position 1/2"), "{out}");
+        upd(&fake, &[&a, "--project", "P", "--last"]).unwrap();
+        assert_eq!(fake.order_of(&p), [b, a]);
     }
 }

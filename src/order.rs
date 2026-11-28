@@ -709,6 +709,12 @@ fn receipt_for(project: &ProjectRef) -> WriteReceipt {
     WriteReceipt { project: project.clone(), _private: () }
 }
 
+/// The confirmed position of `key` right now (after a write elsewhere, e.g.
+/// an `issueUpdate` that did not need to move it).
+pub fn confirm(client: &dyn GraphQLClient, project: &ProjectRef, key: &IssueKey) -> Result<PositionReport, String> {
+    reread(client, receipt_for(project))?.report(key).map_err(|e| e.to_string())
+}
+
 pub fn reread(client: &dyn GraphQLClient, receipt: WriteReceipt) -> Result<ReadBack, String> {
     Ok(ReadBack(read_order(client, &receipt.project)?))
 }

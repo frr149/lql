@@ -145,6 +145,18 @@ linear_id!(
     /// Linear initiative (epic) id.
     InitiativeId
 );
+linear_id!(
+    /// Linear workflow state id.
+    StateId
+);
+linear_id!(
+    /// Linear label id.
+    LabelId
+);
+linear_id!(
+    /// Linear team id.
+    TeamId
+);
 
 /// A resolved issue: the key the user typed and the UUID Linear uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
