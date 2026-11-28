@@ -183,6 +183,9 @@ fn run_view(config: &Config, opts: &EpicViewOpts) -> Result<(), String> {
 pub(crate) fn view_output(client: &dyn GraphQLClient, opts: &EpicViewOpts) -> Result<String, String> {
     let mut epic = find_epic_by_ref(client, &opts.epic_id)?;
     attach_epic_issues(client, &mut epic)?;
+    if opts.relations {
+        attach_epic_relations(client, &mut epic)?;
+    }
     if opts.json {
         Ok(serde_json::to_string_pretty(&epic).unwrap_or_default())
     } else {
@@ -637,6 +640,44 @@ fn find_epic_by_ref(client: &dyn GraphQLClient, epic_ref: &str) -> Result<Value,
 /// extra connection level multiplied page sizes past Linear's complexity
 /// budget. `epic view` fetches them here instead, with a flat, project-filtered
 /// `ISSUES_QUERY` that stays comfortably within budget.
+/// Adds `blocked_by` / `blocks` (issue keys) to every issue node of the epic.
+fn attach_epic_relations(client: &dyn GraphQLClient, epic: &mut Value) -> Result<(), String> {
+    use crate::domain::relations::{Meaning, meaning};
+    let Some(projects) = epic
+        .get_mut("projects")
+        .and_then(|p| p.get_mut("nodes"))
+        .and_then(|n| n.as_array_mut())
+    else {
+        return Ok(());
+    };
+    for project in projects {
+        let Some(project_id) = project.get("id").and_then(|v| v.as_str()).map(str::to_string) else {
+            continue;
+        };
+        let relations = crate::order::read_relations(client, &project_id)?;
+        if let Some(nodes) = project["issues"]["nodes"].as_array_mut() {
+            for node in nodes {
+                let key = node["identifier"].as_str().unwrap_or("").to_string();
+                let edges = relations
+                    .iter()
+                    .find(|(k, _)| k.to_string() == key)
+                    .map(|(_, e)| e.clone())
+                    .unwrap_or_default();
+                let pick = |m: Meaning| -> Vec<String> {
+                    edges
+                        .iter()
+                        .filter(|e| meaning(e.kind, e.direction) == m)
+                        .map(|e| e.other.to_string())
+                        .collect()
+                };
+                node["blocked_by"] = serde_json::json!(pick(Meaning::BlockedBy));
+                node["blocks"] = serde_json::json!(pick(Meaning::Blocks));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn attach_epic_issues(client: &dyn GraphQLClient, epic: &mut Value) -> Result<(), String> {
     let Some(projects) = epic
         .get_mut("projects")
@@ -970,6 +1011,7 @@ mod tests {
         EpicViewOpts {
             epic_id: epic.to_string(),
             body: false,
+            relations: false,
             json: false,
         }
     }
@@ -1063,6 +1105,69 @@ mod tests {
         let out = view_output(&fake, &view_opts(&epic)).unwrap();
         // The fixture is listed in sortOrder already; the view must keep it.
         assert_eq!(listed_keys(&out), expected);
+    }
+
+    // --- T03: `epic view --relations` ---
+
+    fn row<'a>(out: &'a str, key: &str) -> &'a str {
+        let quoted = format!("\"{key}\"");
+        out.lines()
+            .find(|l| l.trim_start().split(',').nth(1) == Some(quoted.as_str()))
+            .unwrap_or_else(|| panic!("{key} not in:\n{out}"))
+    }
+
+    #[test]
+    fn test_epic_view_relations_columns() {
+        let fake = FakeLinear::new();
+        let (epic, p) = fake.add_epic("E");
+        let a = fake.add_issue("a", Some(&p), 1.0);
+        let b = fake.add_issue("b", Some(&p), 2.0);
+        let c = fake.add_issue("c", Some(&p), 3.0);
+        fake.add_relation(&a, "blocks", &b);
+        fake.add_relation(&c, "blocks", &b);
+        let mut opts = view_opts(&epic);
+        opts.relations = true;
+        let out = view_output(&fake, &opts).unwrap();
+        assert!(out.contains("blocked_by,blocks"), "{out}");
+        assert!(row(&out, &b).contains(&format!("{a};{c}")), "{out}");
+        assert!(row(&out, &a).ends_with(&format!("\"{b}\"")), "{out}");
+        let requests = fake.calls().iter().filter(|c| *c == "projectOrder" || *c == "projectRelations").count();
+        assert!(requests <= 2, "{:?}", fake.calls());
+        assert!(!fake.calls().contains(&"tooComplex".to_string()));
+    }
+
+    #[test]
+    fn test_epic_relations_query_is_root_level_and_bounded() {
+        let q = crate::queries::EPIC_RELATIONS_QUERY;
+        assert!(!crate::fake_linear::too_complex(q));
+        let body = &q[q.find('{').unwrap() + 1..];
+        assert!(body.trim_start().starts_with("issues("), "issues must be the root field");
+        for conn in ["relations(", "inverseRelations("] {
+            let at = q.find(conn).unwrap();
+            assert!(q[at..at + 30].contains("first:"), "{conn} must be bounded");
+        }
+    }
+
+    #[test]
+    fn test_epic_relations_follows_up_truncated_issue() {
+        let fake = FakeLinear::new();
+        let (epic, p) = fake.add_epic("E");
+        let target = fake.add_issue("t", Some(&p), 0.0);
+        let mut blockers = Vec::new();
+        for i in 0..3 {
+            let k = fake.add_issue("b", Some(&p), f64::from(i) - 10.0);
+            fake.add_relation(&k, "blocks", &target);
+            blockers.push(k);
+        }
+        fake.adverse(|a| a.relation_page_size = Some(1));
+        let mut opts = view_opts(&epic);
+        opts.relations = true;
+        let out = view_output(&fake, &opts).unwrap();
+        let r = row(&out, &target);
+        for k in &blockers {
+            assert!(r.contains(k.as_str()), "{k} lost: {r}");
+        }
+        assert!(fake.calls().contains(&"issueRelations".to_string()));
     }
 
     // --- Bug 3: `epic create` is atomic; a partial failure leaves no orphan ---

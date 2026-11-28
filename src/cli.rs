@@ -456,6 +456,10 @@ pub struct EpicViewOpts {
     #[arg(long)]
     pub body: bool,
 
+    /// Add blocked_by / blocks columns (one extra request per project)
+    #[arg(long)]
+    pub relations: bool,
+
     /// Output as JSON
     #[arg(long)]
     pub json: bool,

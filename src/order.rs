@@ -279,6 +279,54 @@ pub fn read_order(client: &dyn GraphQLClient, project: &ProjectRef) -> Result<Pr
     ProjectOrder::from_nodes(project.clone(), &nodes)
 }
 
+/// Relations (both directions) of every issue of a project: one root-level,
+/// bounded query per page, plus one follow-up per issue whose relation page
+/// Linear truncated.
+pub fn read_relations(
+    client: &dyn GraphQLClient,
+    project_id: &str,
+) -> Result<Vec<(IssueKey, Vec<crate::domain::relations::Edge>)>, String> {
+    use crate::domain::relations::{edges_from_node, relations_truncated};
+    let mut out = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let data = client.query(
+            crate::queries::EPIC_RELATIONS_QUERY,
+            serde_json::json!({"projectId": project_id, "first": 100, "after": after}),
+        )?;
+        let page = &data["issues"];
+        for node in page["nodes"].as_array().ok_or("Could not parse relations")? {
+            let key: IssueKey = node["identifier"]
+                .as_str()
+                .ok_or("relation node without identifier")?
+                .parse()?;
+            let edges = if relations_truncated(node) {
+                let full = client.query(
+                    crate::queries::ISSUE_RELATIONS_QUERY,
+                    serde_json::json!({"filter": {
+                        "team": {"key": {"eq": key.team().as_str()}},
+                        "number": {"eq": key.number()},
+                    }}),
+                )?;
+                let full_node = &full["issues"]["nodes"][0];
+                edges_from_node(full_node)?
+            } else {
+                edges_from_node(node)?
+            };
+            out.push((key, edges));
+        }
+        if page["pageInfo"]["hasNextPage"].as_bool() == Some(true) {
+            after = page["pageInfo"]["endCursor"].as_str().map(str::to_string);
+            if after.is_none() {
+                return Err("Linear reported another page without a cursor".into());
+            }
+        } else {
+            break;
+        }
+    }
+    Ok(out)
+}
+
 impl fmt::Display for Rank {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0)

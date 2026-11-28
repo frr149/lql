@@ -114,6 +114,48 @@ query ProjectOrder($projectId: ID!, $first: Int, $after: String) {
 }
 "#;
 
+/// Relations of every issue of one project (`epic view --relations`).
+///
+/// Root-level `issues` and every nested connection bounded (`first:`): the
+/// nested-under-`projects` form failed with "Query too complex" on 28-nov
+/// while this shape, measured on the same epic, succeeded. A truncated page
+/// (`hasNextPage`) is completed per issue with `ISSUE_RELATIONS_QUERY`.
+pub const EPIC_RELATIONS_QUERY: &str = r#"
+query EpicRelations($projectId: ID!, $first: Int, $after: String) {
+  issues(filter: {project: {id: {eq: $projectId}}}, first: $first, after: $after) {
+    nodes {
+      identifier
+      relations(first: 20) {
+        pageInfo {
+          hasNextPage
+        }
+        nodes {
+          type
+          relatedIssue {
+            identifier
+          }
+        }
+      }
+      inverseRelations(first: 20) {
+        pageInfo {
+          hasNextPage
+        }
+        nodes {
+          type
+          issue {
+            identifier
+          }
+        }
+      }
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+"#;
+
 /// Crear issue
 pub const CREATE_MUTATION: &str = r#"
 mutation CreateIssue($input: IssueCreateInput!) {
@@ -124,6 +166,11 @@ mutation CreateIssue($input: IssueCreateInput!) {
       identifier
       title
       url
+      sortOrder
+      project {
+        id
+        name
+      }
       state {
         name
         type
@@ -193,12 +240,20 @@ query IssueByIdentifier($filter: IssueFilter) {
       updatedAt
       dueDate
       url
-      relations {
+      relations(first: 50) {
         nodes {
           type
           relatedIssue {
             identifier
             title
+          }
+        }
+      }
+      inverseRelations(first: 50) {
+        nodes {
+          type
+          issue {
+            identifier
           }
         }
       }

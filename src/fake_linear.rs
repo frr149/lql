@@ -174,6 +174,8 @@ pub struct Adverse {
     pub page_size: Option<usize>,
     /// After this many successful mutations, every mutation fails.
     pub fail_mutations_after: Option<usize>,
+    /// Maximum relations per page in `EPIC_RELATIONS_QUERY` (forces follow-up).
+    pub relation_page_size: Option<usize>,
 }
 
 pub struct FakeLinear {
@@ -459,6 +461,7 @@ fn root_of(query: &str) -> Option<&'static str> {
         (q::PROJECT_UPDATE_MUTATION, "projectUpdate"),
         (q::PROJECT_BY_REF_QUERY, "projectByRef"),
         (q::PROJECT_ORDER_QUERY, "projectOrder"),
+        (q::EPIC_RELATIONS_QUERY, "projectRelations"),
     ];
     table.iter().find(|(text, _)| *text == query).map(|(_, r)| *r)
 }
@@ -502,7 +505,34 @@ impl GraphQLClient for FakeLinear {
             }
             self.mutations_done.set(self.mutations_done.get() + 1);
         }
-        self.handle(&root, &variables)
+        let data = self.handle(&root, &variables)?;
+        Ok(prune_to_selection(data, &selected_names(query)))
+    }
+}
+
+/// Field names mentioned in a GraphQL document.
+fn selected_names(query: &str) -> std::collections::HashSet<String> {
+    query
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Like Linear, return only the fields the query selected: a field lql did
+/// not ask for (e.g. `inverseRelations`) is absent from the response.
+fn prune_to_selection(v: Value, names: &std::collections::HashSet<String>) -> Value {
+    match v {
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .filter(|(k, _)| names.contains(k))
+                .map(|(k, v)| (k, prune_to_selection(v, names)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(
+            items.into_iter().map(|i| prune_to_selection(i, names)).collect(),
+        ),
+        other => other,
     }
 }
 
@@ -652,7 +682,25 @@ impl FakeLinear {
                 } else {
                     found.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
                 }
-                let nodes = found.iter().map(|i| self.issue_node(&s, i)).collect();
+                let cap = self.adverse.borrow().relation_page_size;
+                let nodes = found
+                    .iter()
+                    .map(|i| {
+                        let mut n = self.issue_node(&s, i);
+                        if root == "projectRelations"
+                            && let Some(cap) = cap
+                        {
+                            for f in ["relations", "inverseRelations"] {
+                                let all = n[f]["nodes"].as_array().cloned().unwrap_or_default();
+                                if all.len() > cap {
+                                    n[f]["nodes"] = Value::Array(all[..cap].to_vec());
+                                    n[f]["pageInfo"]["hasNextPage"] = json!(true);
+                                }
+                            }
+                        }
+                        n
+                    })
+                    .collect();
                 Ok(json!({ "issues": self.page(nodes, vars) }))
             }
             "issueByIdentifier" | "issueRelations" => {

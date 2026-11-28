@@ -232,27 +232,19 @@ pub fn format_view(issue: &Value) -> String {
         lines.push("  \u{2500}\u{2500}\u{2500}\u{2500}\u{2500}".to_string());
     }
 
-    // Relaciones
-    let relations = issue
-        .get("relations")
-        .and_then(|r| r.get("nodes"))
-        .and_then(|n| n.as_array());
-    if let Some(rels) = relations
-        && !rels.is_empty()
-    {
-        let rel_strs: Vec<String> = rels
-            .iter()
-            .filter_map(|r| {
-                let rel_type = r.get("type")?.as_str()?;
-                let related_id = r
-                    .get("relatedIssue")
-                    .and_then(|i| i.get("identifier"))
-                    .and_then(|i| i.as_str())
-                    .unwrap_or("?");
-                Some(format!("{rel_type} {related_id}"))
-            })
-            .collect();
-        lines.push(format!("  Relations: {}", rel_strs.join(", ")));
+    // Relations, both directions, grouped by meaning (M6).
+    if let Ok(edges) = crate::domain::relations::edges_from_node(issue) {
+        let groups = crate::domain::relations::grouped(&edges);
+        if !groups.is_empty() {
+            let parts: Vec<String> = groups
+                .iter()
+                .map(|(m, keys)| {
+                    let ks: Vec<String> = keys.iter().map(ToString::to_string).collect();
+                    format!("{}: {}", m.label(), ks.join(", "))
+                })
+                .collect();
+            lines.push(format!("  {}", parts.join(" | ")));
+        }
     }
 
     // Comments count
@@ -684,6 +676,12 @@ pub fn format_ranked_issues_toon(issues: &[Value]) -> String {
             row.insert("#".into(), serde_json::json!(issue.get("position").and_then(Value::as_u64).unwrap_or(i as u64 + 1)));
             if let Value::Object(rest) = format_issue_toon_obj(issue) {
                 row.extend(rest);
+            }
+            for col in ["blocked_by", "blocks"] {
+                if let Some(keys) = issue.get(col).and_then(Value::as_array) {
+                    let joined: Vec<&str> = keys.iter().filter_map(Value::as_str).collect();
+                    row.insert(col.into(), Value::String(joined.join(";")));
+                }
             }
             Value::Object(row)
         })
