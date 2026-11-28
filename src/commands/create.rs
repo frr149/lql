@@ -162,6 +162,31 @@ pub fn reject_conflicting_description_sources(
     Ok(())
 }
 
+/// Body for an UPDATE: only what was asked for. stdin is read only with an
+/// explicit `--description-file -`; never implicitly, because a piped stdin
+/// would silently replace the body (and blocks forever on an open pipe).
+pub fn explicit_body_from_args(
+    description: Option<&String>,
+    description_file: Option<&String>,
+) -> Result<Option<String>, String> {
+    if let Some(desc) = description {
+        return Ok(Some(desc.clone()));
+    }
+    match description_file.map(String::as_str) {
+        Some("-") => {
+            let mut buf = String::new();
+            std::io::stdin()
+                .read_to_string(&mut buf)
+                .map_err(|e| format!("Could not read from stdin: {e}"))?;
+            Ok(Some(buf))
+        }
+        Some(path) => std::fs::read_to_string(path)
+            .map(Some)
+            .map_err(|e| format!("Could not read description file {path}: {e}")),
+        None => Ok(None),
+    }
+}
+
 pub fn get_description_from_args(
     description: Option<&String>,
     description_file: Option<&String>,
@@ -663,5 +688,15 @@ mod tests {
             }
             prop_assert_eq!(&fake.order_of(&p)[1..], &created[..]);
         }
+    }
+
+    // An update without --description/--description-file never touches the
+    // body, whatever stdin holds (it used to block on an open pipe and would
+    // have replaced the body with piped input).
+    #[test]
+    fn test_update_body_is_never_read_implicitly() {
+        assert_eq!(explicit_body_from_args(None, None), Ok(None));
+        let d = "x".to_string();
+        assert_eq!(explicit_body_from_args(Some(&d), None), Ok(Some("x".into())));
     }
 }

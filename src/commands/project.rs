@@ -163,7 +163,7 @@ fn run_update(config: &Config, opts: &ProjectUpdateOpts) -> Result<(), String> {
     )?;
 
     let body =
-        get_description_from_args(opts.description.as_ref(), opts.description_file.as_ref())?;
+        crate::commands::create::explicit_body_from_args(opts.description.as_ref(), opts.description_file.as_ref())?;
 
     let mut input = serde_json::Map::new();
     let mut fields: Vec<String> = Vec::new();

@@ -633,7 +633,7 @@ pub(crate) fn build_epic_update_inputs(opts: &EpicUpdateOpts) -> Result<EpicUpda
     }
 
     let body =
-        get_description_from_args(opts.description.as_ref(), opts.description_file.as_ref())?;
+        crate::commands::create::explicit_body_from_args(opts.description.as_ref(), opts.description_file.as_ref())?;
 
     let mut initiative = serde_json::Map::new();
     let mut project = serde_json::Map::new();

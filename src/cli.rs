@@ -623,7 +623,7 @@ pub struct EpicUpdateOpts {
     #[arg(short, long)]
     pub description: Option<String>,
 
-    /// Replace the long markdown body from a file
+    /// Replace the long markdown body from a file (`-` reads stdin)
     #[arg(long)]
     pub description_file: Option<String>,
 
@@ -725,7 +725,7 @@ pub struct ProjectUpdateOpts {
     #[arg(short, long)]
     pub description: Option<String>,
 
-    /// Replace the long markdown body from a file
+    /// Replace the long markdown body from a file (`-` reads stdin)
     #[arg(long)]
     pub description_file: Option<String>,
 
