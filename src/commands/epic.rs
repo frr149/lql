@@ -1,5 +1,5 @@
 use crate::cli::{
-    EpicAction, EpicAddOpts, EpicCommentOpts, EpicCreateOpts, EpicListOpts, EpicOpts,
+    EpicAction, EpicAddOpts, EpicCommentOpts, EpicCreateOpts, EpicLintOpts, EpicListOpts, EpicOpts,
     EpicUpdateOpts, EpicViewOpts,
 };
 use crate::client::{Client, GraphQLClient, LinearMeta};
@@ -32,6 +32,16 @@ pub fn run(config: &Config, opts: &EpicOpts) -> Result<(), String> {
                 Ok(())
             } else {
                 Err("epic order contradicts its blocking relations".into())
+            }
+        }
+        EpicAction::Lint(opts) => {
+            let client = Client::new(&config.auth)?;
+            let (out, clean) = lint_output(&client, opts)?;
+            println!("{out}");
+            if clean {
+                Ok(())
+            } else {
+                Err("epics have problems".into())
             }
         }
     }
@@ -319,6 +329,43 @@ pub(crate) fn list_output(
             format::format_epics_footer(&epics, limit)
         ))
     }
+}
+
+/// Most epics `epic lint` reads (Linear's page maximum).
+const LINT_LIMIT: u32 = 250;
+
+/// `lql epic lint`: the report and whether no epic has a problem.
+pub(crate) fn lint_output(
+    client: &dyn GraphQLClient,
+    opts: &EpicLintOpts,
+) -> Result<(String, bool), String> {
+    use crate::domain::epic_lint::{EpicFacts, lint};
+    let nodes = fetch_epics(client, None, LINT_LIMIT)?;
+    let epics = nodes
+        .iter()
+        .map(EpicFacts::from_node)
+        .collect::<Result<Vec<_>, _>>()?;
+    let problems = lint(&epics);
+    let clean = problems.is_empty();
+    let mut lines: Vec<String> = Vec::new();
+    if opts.json {
+        for p in &problems {
+            lines.push(serde_json::to_string(p).map_err(|e| e.to_string())?);
+        }
+    } else if clean {
+        lines.push(format!("✓ {} epics, no problems", epics.len()));
+    } else {
+        lines.push(format!(
+            "✗ {} problems in {} epics:",
+            problems.len(),
+            epics.len()
+        ));
+        lines.extend(problems.iter().map(|p| format!("  {}", p.line())));
+    }
+    if epics.len() >= LINT_LIMIT as usize {
+        eprintln!("⚠ read only the first {LINT_LIMIT} epics; the rest were not checked");
+    }
+    Ok((lines.join("\n"), clean))
 }
 
 /// Up to `limit` epics, most recently updated first.
@@ -1330,6 +1377,46 @@ mod tests {
             all: true,
             json,
         }
+    }
+
+    #[test]
+    fn test_epic_lint_reports_problems_and_fails() {
+        let fake = FakeLinear::new();
+        let (a, pa) = fake.add_epic("Twin");
+        let (b, pb) = fake.add_epic("twin");
+        fake.add_issue("i", Some(&pa), 1.0);
+        fake.add_issue("j", Some(&pb), 1.0);
+        let (empty, _) = fake.add_epic("Nothing yet");
+        let (out, clean) = lint_output(&fake, &EpicLintOpts { json: false }).unwrap();
+        assert!(!clean, "{out}");
+        assert!(out.starts_with("✗ 2 problems in 3 epics:"), "{out}");
+        assert!(
+            out.contains(&format!("duplicate-name    \"Twin\": {a}, {b}")),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!("no-issues         {empty} Nothing yet")),
+            "{out}"
+        );
+        // One request for the epics and one page of issues: not one per epic.
+        assert_eq!(fake.calls(), ["initiatives", "issues"]);
+
+        let (json, _) = lint_output(&fake, &EpicLintOpts { json: true }).unwrap();
+        let kinds: Vec<String> = json
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap()["kind"].to_string())
+            .collect();
+        assert_eq!(kinds, ["\"duplicate-name\"", "\"no-issues\""]);
+    }
+
+    #[test]
+    fn test_epic_lint_clean_workspace_passes() {
+        let fake = FakeLinear::new();
+        let (_, p) = fake.add_epic("Fine");
+        fake.add_issue("i", Some(&p), 1.0);
+        let (out, clean) = lint_output(&fake, &EpicLintOpts { json: false }).unwrap();
+        assert!(clean);
+        assert_eq!(out, "✓ 1 epics, no problems");
     }
 
     // 28-nov: `epic list --json` said `issues: 0` for all 37 real epics, which

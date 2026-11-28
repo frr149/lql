@@ -456,6 +456,17 @@ pub enum EpicAction {
     Move(EpicMoveOpts),
     /// Check the order against blocking relations (exit 1 if a blocked issue is above its blocker)
     Check(EpicCheckOpts),
+    /// Find problems in the names and structure of all epics (exit 1 if any):
+    /// repeated names, blank names, open epics without project or issues,
+    /// unnamed projects, epics titled as retired but still open
+    Lint(EpicLintOpts),
+}
+
+#[derive(Parser, Debug)]
+pub struct EpicLintOpts {
+    /// Output as JSONL (one problem per line)
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Parser, Debug)]
@@ -798,6 +809,7 @@ pub fn command_prefers_machine_mode(command: &Command) -> bool {
             EpicAction::View(view) => view.json,
             EpicAction::Add(_) => false,
             EpicAction::Update(update) => update.json,
+            EpicAction::Lint(lint) => lint.json,
             EpicAction::Comment(_) | EpicAction::Move(_) | EpicAction::Check(_) => false,
         },
         Command::Project(opts) => match &opts.action {
