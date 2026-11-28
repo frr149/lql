@@ -77,14 +77,12 @@ pub fn check_common_mistakes(args: &[String]) -> Result<(), String> {
                     "--relates-to does not exist. Use: lql relate <FROM> related {value}"
                 ));
             }
-            "--comment" => {
-                if subcommand == "update" {
-                    let issue_id = args.get(2).map(|s| s.as_str()).unwrap_or("<ISSUE>");
-                    let value = args.get(i + 1).map(|s| s.as_str()).unwrap_or("<text>");
-                    return Err(format!(
-                        "--comment does not exist in update. Use: lql comment {issue_id} \"{value}\""
-                    ));
-                }
+            "--comment" if subcommand == "update" => {
+                let issue_id = args.get(2).map(|s| s.as_str()).unwrap_or("<ISSUE>");
+                let value = args.get(i + 1).map(|s| s.as_str()).unwrap_or("<text>");
+                return Err(format!(
+                    "--comment does not exist in update. Use: lql comment {issue_id} \"{value}\""
+                ));
             }
             _ => {}
         }
