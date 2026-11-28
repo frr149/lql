@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.2](https://github.com/frr149/lql/releases/tag/v1.9.2) - 2026-11-28
+
+### Added
+
+- `lql epic check|view|move|add|update|comment` accept the epic's name as well as its
+  slug, UUID or Linear URL (`lql epic check "Pre-locale ETL rework"`). The name matches
+  ignoring case but not accents, as Linear does. An exact slug or UUID wins; when two
+  epics share the name, lql lists their slugs instead of picking one.
+
 ## [1.9.1](https://github.com/frr149/lql/releases/tag/v1.9.1) - 2026-11-28
 
 First published build of the 1.9 changes below. The v1.9.0 tag has no release: its
