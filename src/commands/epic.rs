@@ -235,8 +235,13 @@ pub(crate) fn view_output(client: &dyn GraphQLClient, opts: &EpicViewOpts) -> Re
 
 fn run_add(config: &Config, opts: &EpicAddOpts) -> Result<(), String> {
     let client = Client::new(&config.auth)?;
-    let meta = LinearMeta::fetch(&client)?;
-    let epic = find_epic_by_ref(&client, &opts.epic_id)?;
+    println!("{}", add_output(&client, opts)?);
+    Ok(())
+}
+
+pub(crate) fn add_output(client: &dyn GraphQLClient, opts: &EpicAddOpts) -> Result<String, String> {
+    let meta = LinearMeta::fetch(client)?;
+    let epic = find_epic_by_ref(client, &opts.epic_id)?;
     let epic_id = epic
         .get("id")
         .and_then(|v| v.as_str())
@@ -249,7 +254,7 @@ fn run_add(config: &Config, opts: &EpicAddOpts) -> Result<(), String> {
 
     let mut issues = Vec::new();
     for issue_id in &opts.issue_ids {
-        issues.push(find_issue_by_identifier(&client, issue_id)?);
+        issues.push(find_issue_by_identifier(client, &issue_id.to_string())?);
     }
 
     let project = match epic
@@ -261,7 +266,7 @@ fn run_add(config: &Config, opts: &EpicAddOpts) -> Result<(), String> {
     {
         0 => {
             let team_ids = resolve_issue_team_ids(&meta, &issues)?;
-            ensure_backing_project(&client, epic_name, None, &team_ids, epic_id)?
+            ensure_backing_project(client, epic_name, None, &team_ids, epic_id)?
         }
         1 => epic
             .get("projects")
@@ -327,18 +332,43 @@ fn run_add(config: &Config, opts: &EpicAddOpts) -> Result<(), String> {
         updated.push(identifier.to_string());
     }
 
-    println!(
+    // Placement (D2): the newly assigned go to the end by default; with an
+    // explicit position, every listed issue goes there, together.
+    let explicit = opts.position.target();
+    let to_place: Vec<crate::domain::ids::IssueKey> = match explicit {
+        Some(_) => opts.issue_ids.clone(),
+        None => opts
+            .issue_ids
+            .iter()
+            .filter(|k| updated.contains(&k.to_string()))
+            .cloned()
+            .collect(),
+    };
+    let target = explicit.unwrap_or(crate::order::Target::Last);
+    let project_ref = crate::domain::ids::ProjectRef {
+        id: crate::domain::ids::ProjectId::from_linear(project_id),
+        name: project_name.to_string(),
+    };
+    let reports = if to_place.is_empty() {
+        Vec::new()
+    } else {
+        crate::order::place_existing(client, &project_ref, &to_place, &target)?
+    };
+
+    let mut lines = vec![format!(
         "✓ {epic_slug} assigned {} issues via project {project_name}",
         updated.len()
-    );
+    )];
     if !updated.is_empty() {
-        println!("  {}", updated.join(", "));
+        lines.push(format!("  {}", updated.join(", ")));
     }
     if !skipped.is_empty() {
-        println!("  Already assigned: {}", skipped.join(", "));
+        lines.push(format!("  Already assigned: {}", skipped.join(", ")));
     }
-
-    Ok(())
+    for r in &reports {
+        lines.push(format!("  {}: {}", r.issue(), r.line()));
+    }
+    Ok(lines.join("\n"))
 }
 
 fn run_update(config: &Config, opts: &EpicUpdateOpts) -> Result<(), String> {

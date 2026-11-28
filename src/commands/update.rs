@@ -5,10 +5,23 @@ use crate::format;
 
 pub fn run(config: &Config, opts: &UpdateOpts) -> Result<(), String> {
     let client = Client::new(&config.auth)?;
-    let meta = LinearMeta::fetch(&client)?;
+    println!("{}", update_output(&client, config, opts)?);
+    Ok(())
+}
+
+pub(crate) fn update_output(
+    client: &dyn GraphQLClient,
+    config: &Config,
+    opts: &UpdateOpts,
+) -> Result<String, String> {
+    let meta = LinearMeta::fetch(client)?;
+    let explicit_target = opts.position.target();
+    if opts.project.is_none() && explicit_target.is_some() {
+        return Err("--first/--last/--after/--before need --project here; to reorder inside an epic use: lql epic move <EPIC> <ID> --after <ID>".into());
+    }
 
     // Resolver issue por identifier
-    let issue = find_issue_by_identifier(&client, &opts.issue_id)?;
+    let issue = find_issue_by_identifier(client, &opts.issue_id)?;
     let issue_uuid = issue
         .get("id")
         .and_then(|v| v.as_str())
@@ -59,10 +72,15 @@ pub fn run(config: &Config, opts: &UpdateOpts) -> Result<(), String> {
         has_changes = true;
     }
 
-    // Proyecto
+    // Proyecto (D2: moving into a project always places the issue)
+    let mut project_ref = None;
     if let Some(ref project_name) = opts.project {
         let project = meta.find_project(team, project_name)?;
         input["projectId"] = serde_json::json!(project.id);
+        project_ref = Some(crate::domain::ids::ProjectRef {
+            id: crate::domain::ids::ProjectId::from_linear(project.id.clone()),
+            name: project.name.clone(),
+        });
         has_changes = true;
     }
 
@@ -143,18 +161,34 @@ pub fn run(config: &Config, opts: &UpdateOpts) -> Result<(), String> {
         return Err(format!("Failed to update {}", opts.issue_id));
     }
 
-    if opts.json {
-        if let Some(updated) = data.get("issueUpdate").and_then(|u| u.get("issue")) {
-            println!("{}", format::format_issue_json(updated));
+    let placement = match &project_ref {
+        Some(project) => {
+            let key: crate::domain::ids::IssueKey = opts.issue_id.parse()?;
+            let target = explicit_target.unwrap_or(crate::order::Target::Last);
+            let mut reports = crate::order::place_existing(client, project, &[key], &target)?;
+            crate::order::Placement::Placed(reports.remove(0))
         }
-    } else {
-        println!(
-            "{}",
-            format::format_updated(&opts.issue_id, old_state, &new_state_name)
-        );
-    }
+        None => crate::order::Placement::NoProject,
+    };
 
-    Ok(())
+    let updated = data.get("issueUpdate").and_then(|u| u.get("issue"));
+    let mut out = if opts.json {
+        updated.map(format::format_issue_json).unwrap_or_default()
+    } else {
+        format::format_updated(&opts.issue_id, old_state, &new_state_name)
+    };
+    if let crate::order::Placement::Placed(report) = &placement {
+        if opts.json {
+            let mut v: serde_json::Value = serde_json::from_str(&out).unwrap_or_default();
+            if let (Some(obj), serde_json::Value::Object(pos)) = (v.as_object_mut(), report.to_json()) {
+                obj.extend(pos);
+            }
+            out = v.to_string();
+        } else {
+            out = format!("{out}\n  {}", report.line());
+        }
+    }
+    Ok(out)
 }
 
 /// Busca una issue por identifier (PROD-587) y devuelve los datos

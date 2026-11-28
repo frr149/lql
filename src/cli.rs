@@ -152,6 +152,9 @@ pub struct CreateOpts {
     #[arg(long)]
     pub force: bool,
 
+    #[command(flatten)]
+    pub position: PositionArgs,
+
     /// Output as JSON
     #[arg(long)]
     pub json: bool,
@@ -202,6 +205,9 @@ pub struct UpdateOpts {
     /// Change due date
     #[arg(long)]
     pub due: Option<String>,
+
+    #[command(flatten)]
+    pub position: PositionArgs,
 
     /// Output as JSON
     #[arg(long)]
@@ -548,9 +554,12 @@ pub struct EpicAddOpts {
     /// Epic ID (slugId, UUID, or Linear URL)
     pub epic_id: String,
 
-    /// Issue IDs to assign
+    /// Issue IDs to assign (placed together, in this order; default: at the end)
     #[arg(required = true)]
-    pub issue_ids: Vec<String>,
+    pub issue_ids: Vec<IssueKey>,
+
+    #[command(flatten)]
+    pub position: PositionArgs,
 }
 
 #[derive(Parser, Debug)]

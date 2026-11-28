@@ -604,6 +604,7 @@ pub struct PositionReport {
     slot: Slot,
     neighbors: Neighbors,
     project: String,
+    sort_order: SortOrder,
 }
 
 impl PositionReport {
@@ -646,6 +647,7 @@ impl PositionReport {
             "position_of": self.slot.of(),
             "after": after.map(ToString::to_string),
             "before": before.map(ToString::to_string),
+            "sort_order": self.sort_order.get(),
         })
     }
 }
@@ -656,12 +658,13 @@ impl ReadBack {
     }
     pub fn report(&self, key: &IssueKey) -> Result<PositionReport, VanishedAfterWrite> {
         let o = &self.0;
-        match (o.slot_of(key), o.neighbors(key)) {
-            (Some(slot), Some(neighbors)) => Ok(PositionReport {
+        match (o.slot_of(key), o.neighbors(key), o.get(key)) {
+            (Some(slot), Some(neighbors), Some(placed)) => Ok(PositionReport {
                 issue: key.clone(),
                 slot,
                 neighbors,
                 project: o.project().name.clone(),
+                sort_order: placed.sort_order,
             }),
             _ => Err(VanishedAfterWrite(key.clone())),
         }

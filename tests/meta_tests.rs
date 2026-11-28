@@ -12,6 +12,12 @@ use std::path::{Path, PathBuf};
 /// Every `#[ignore]`d test MUST appear here with a reason. A live smoke test may
 /// stay ignored ONLY because a CI-runnable equivalent exists — name it.
 const IGNORE_ALLOWLIST: &[(&str, &str)] = &[
+    // Contract test (PRD T00b): writes to a throw-away project; CI-runnable
+    // equivalent is FakeLinear's documented behaviour + its own tests.
+    (
+        "contract_linear_sort_order_on_create",
+        "live Linear API, writes to a test project; fake behaviour guarded by fake_linear tests",
+    ),
     // The 14 integration tests hit the real Linear API (need LINEAR_API_KEY +
     // network), so they are live smoke tests, not merge-loop guards.
     (
@@ -310,7 +316,10 @@ fn test_default_test_run_opens_no_network() {
                 Some(i) => &text[i..],
                 None => continue,
             }
-        } else if path.ends_with("tests/integration_tests.rs") || path.contains("/tools/") {
+        } else if path.ends_with("tests/integration_tests.rs")
+            || path.ends_with("tests/contract_tests.rs")
+            || path.contains("/tools/")
+        {
             continue;
         } else {
             &text[..]
@@ -327,8 +336,10 @@ fn test_default_test_run_opens_no_network() {
     }
     assert!(offenders.is_empty(), "test code must use FakeLinear, never the network: {offenders:?}");
 
-    let live = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/integration_tests.rs")).unwrap();
-    let attr = |a: &str| live.lines().filter(|l| l.trim_start().starts_with(a)).count();
-    let (tests, ignored) = (attr("#[test]"), attr("#[ignore"));
-    assert_eq!(tests, ignored, "every live test in integration_tests.rs must be #[ignore]d");
+    for live_file in ["tests/integration_tests.rs", "tests/contract_tests.rs"] {
+        let live = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(live_file)).unwrap();
+        let attr = |a: &str| live.lines().filter(|l| l.trim_start().starts_with(a)).count();
+        let (tests, ignored) = (attr("#[test]"), attr("#[ignore"));
+        assert_eq!(tests, ignored, "every live test in {live_file} must be #[ignore]d");
+    }
 }
