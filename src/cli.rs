@@ -414,6 +414,14 @@ pub enum EpicAction {
     Comment(EpicCommentOpts),
     /// Move issues to a position of the epic (Linear's manual order)
     Move(EpicMoveOpts),
+    /// Check the order against blocking relations (exit 1 if a blocked issue is above its blocker)
+    Check(EpicCheckOpts),
+}
+
+#[derive(Parser, Debug)]
+pub struct EpicCheckOpts {
+    /// Epic ID (slugId, UUID, or Linear URL)
+    pub epic_id: String,
 }
 
 /// Where to put issues in a project's manual order. At most one; with none,
@@ -741,7 +749,7 @@ pub fn command_prefers_machine_mode(command: &Command) -> bool {
             EpicAction::View(view) => view.json,
             EpicAction::Add(_) => false,
             EpicAction::Update(update) => update.json,
-            EpicAction::Comment(_) | EpicAction::Move(_) => false,
+            EpicAction::Comment(_) | EpicAction::Move(_) | EpicAction::Check(_) => false,
         },
         Command::Project(opts) => match &opts.action {
             ProjectAction::Create(create) => create.json,

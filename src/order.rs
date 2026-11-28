@@ -785,6 +785,110 @@ fn ensure_at(
     }
 }
 
+// ---------------------------------------------------------------------------
+// M7: order violations, with their proof
+// ---------------------------------------------------------------------------
+
+/// A blocking edge with both ends inside the project (built by `locate`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct InProjectEdge {
+    blocker: Placed,
+    blocked: Placed,
+}
+
+impl ProjectOrder {
+    /// `None` when an end is outside the project (or the edge is a self-loop).
+    pub fn locate(&self, edge: &crate::domain::relations::BlockEdge) -> Option<InProjectEdge> {
+        if edge.blocker == edge.blocked {
+            return None;
+        }
+        Some(InProjectEdge {
+            blocker: self.get(&edge.blocker)?.clone(),
+            blocked: self.get(&edge.blocked)?.clone(),
+        })
+    }
+}
+
+/// Proof that the blocked issue sits above its blocker. Invariant
+/// `blocked.rank < blocker.rank`, guaranteed by the private constructor.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OrderViolation {
+    blocker: Placed,
+    blocked: Placed,
+}
+
+impl OrderViolation {
+    fn from_edge(e: InProjectEdge) -> Option<Self> {
+        (e.blocked.rank < e.blocker.rank).then_some(Self { blocker: e.blocker, blocked: e.blocked })
+    }
+    pub fn blocker(&self) -> &Placed {
+        &self.blocker
+    }
+    pub fn blocked(&self) -> &Placed {
+        &self.blocked
+    }
+    /// Moves the blocked issue right after its blocker: the same request type
+    /// `epic move` executes.
+    pub fn fix(&self) -> MoveRequest {
+        let block = MoveBlock::new(vec![self.blocked.issue.key.clone()]).expect("one key");
+        MoveRequest::new(block, Target::After(self.blocker.issue.key.clone()))
+            .expect("blocker != blocked (locate drops self-loops)")
+    }
+    pub fn line(&self) -> String {
+        format!(
+            "{} (#{}) is above {} (#{}), which blocks it",
+            self.blocked.issue.key, self.blocked.rank, self.blocker.issue.key, self.blocker.rank
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum OrderCheck {
+    Consistent { edges_checked: usize },
+    Violated(NonEmpty<OrderViolation>),
+}
+
+pub fn check_order(order: &ProjectOrder, edges: &[crate::domain::relations::BlockEdge]) -> OrderCheck {
+    let mut uniq: Vec<&crate::domain::relations::BlockEdge> = Vec::new();
+    for e in edges {
+        if !uniq.contains(&e) {
+            uniq.push(e);
+        }
+    }
+    let located: Vec<InProjectEdge> = uniq.iter().filter_map(|e| order.locate(e)).collect();
+    let checked = located.len();
+    let mut violations: Vec<OrderViolation> = located.into_iter().filter_map(OrderViolation::from_edge).collect();
+    violations.sort_by_key(|v| (v.blocked.rank, v.blocker.rank));
+    match NonEmpty::new(violations) {
+        Some(v) => OrderCheck::Violated(v),
+        None => OrderCheck::Consistent { edges_checked: checked },
+    }
+}
+
+/// The sequence of moves that makes the order consistent, simulated in memory
+/// (each fix can expose another, so it iterates to a fixpoint). `None` if the
+/// blocking relations have a cycle (no order can satisfy them).
+pub fn repair(order: &ProjectOrder, edges: &[crate::domain::relations::BlockEdge]) -> Option<Vec<MoveRequest>> {
+    let mut current = order.clone();
+    let mut moves = Vec::new();
+    let limit = order.len() * order.len() + 1;
+    for _ in 0..limit {
+        match check_order(&current, edges) {
+            OrderCheck::Consistent { .. } => return Some(moves),
+            OrderCheck::Violated(vs) => {
+                // Fix the lowest blocker first: its blocked issue lands below
+                // every other blocker it might have.
+                let v = vs.iter().max_by_key(|v| v.blocker.rank).expect("non-empty").clone();
+                let req = v.fix();
+                let p = plan(&current, &req).ok()?;
+                current = current.with_applied(&p);
+                moves.push(req);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1032,6 +1136,92 @@ mod tests {
             let mid = o.with_applied(&p1);
             let Ok(p2) = plan(&mid, &two) else { return Ok(()) };
             prop_assert_eq!(mid.with_applied(&p2).keys(), o.with_applied(&pb).keys());
+        }
+    }
+
+    // --- T06: order vs blocking relations -----------------------------------
+
+    use crate::domain::relations::BlockEdge;
+
+    fn edge(blocker: &str, blocked: &str) -> BlockEdge {
+        BlockEdge { blocker: k(blocker), blocked: k(blocked) }
+    }
+
+    #[test]
+    fn test_check_order_detects_blocked_above_blocker() {
+        let o = order_of(&[1.0, 2.0, 3.0]);
+        let check = check_order(&o, &[edge("XA-3", "XA-1"), edge("XA-1", "XA-2")]);
+        let OrderCheck::Violated(vs) = check else { panic!("expected a violation") };
+        assert_eq!(vs.len().get(), 1);
+        let v = vs.first();
+        assert_eq!((v.blocked().issue.key.to_string(), v.blocker().issue.key.to_string()), ("XA-1".into(), "XA-3".into()));
+        assert_eq!(v.line(), "XA-1 (#1) is above XA-3 (#3), which blocks it");
+        assert_eq!(v.fix().command("E"), "lql epic move E XA-1 --after XA-3");
+        assert_eq!(check_order(&o, &[edge("XA-1", "XA-2")]), OrderCheck::Consistent { edges_checked: 1 });
+    }
+
+    #[test]
+    fn test_locate_drops_external_edges() {
+        let o = order_of(&[1.0, 2.0]);
+        assert!(o.locate(&edge("XA-9", "XA-1")).is_none());
+        assert!(o.locate(&edge("XA-1", "XA-1")).is_none());
+        assert!(o.locate(&edge("XA-2", "XA-1")).is_some());
+        assert_eq!(check_order(&o, &[edge("XA-9", "XA-1")]), OrderCheck::Consistent { edges_checked: 0 });
+    }
+
+    /// Random DAG on n nodes (edges only from lower to higher label) and a
+    /// random order of the labels.
+    fn arb_dag() -> impl Strategy<Value = (Vec<f64>, Vec<(usize, usize)>)> {
+        (2usize..8).prop_flat_map(|n| {
+            (
+                prop::collection::vec(-1.0e4f64..1.0e4, n),
+                prop::collection::vec((0..n, 0..n), 0..10),
+            )
+        })
+    }
+
+    proptest! {
+        #[test]
+        fn prop_linear_extension_has_no_violation(n in 2usize..9, raw in prop::collection::vec((0usize..8, 0usize..8), 0..12)) {
+            // Order = labels 1..n by position; edges i -> j only with i < j.
+            let o = order_of(&(0..n).map(|i| i as f64).collect::<Vec<_>>());
+            let edges: Vec<BlockEdge> = raw.into_iter().filter(|(a, b)| a < b && *b < n)
+                .map(|(a, b)| edge(&format!("XA-{}", a + 1), &format!("XA-{}", b + 1))).collect();
+            let consistent = matches!(check_order(&o, &edges), OrderCheck::Consistent { .. });
+            prop_assert!(consistent);
+        }
+
+        #[test]
+        fn prop_exactness((vals, raw) in arb_dag()) {
+            let o = order_of(&vals);
+            let n = vals.len();
+            let edges: Vec<BlockEdge> = raw.iter().map(|(a, b)| edge(&format!("XA-{}", a + 1), &format!("XA-{}", b + 1))).collect();
+            // Oracle: pairs (a blocks b) with pos(b) < pos(a), a != b, deduped.
+            let pos = |x: usize| o.slot_of(&k(&format!("XA-{}", x + 1))).unwrap().rank().get();
+            let mut want: Vec<(String, String)> = raw.iter().filter(|(a, b)| a != b && *a < n && *b < n && pos(*b) < pos(*a))
+                .map(|(a, b)| (format!("XA-{}", b + 1), format!("XA-{}", a + 1))).collect();
+            want.sort(); want.dedup();
+            let mut got: Vec<(String, String)> = match check_order(&o, &edges) {
+                OrderCheck::Consistent { .. } => vec![],
+                OrderCheck::Violated(vs) => vs.iter().map(|v| (v.blocked().issue.key.to_string(), v.blocker().issue.key.to_string())).collect(),
+            };
+            got.sort();
+            prop_assert_eq!(got, want);
+        }
+
+        #[test]
+        fn prop_fix_converges((vals, raw) in arb_dag()) {
+            // Acyclic: only edges from lower to higher label.
+            let o = order_of(&vals);
+            let edges: Vec<BlockEdge> = raw.iter().filter(|(a, b)| a < b)
+                .map(|(a, b)| edge(&format!("XA-{}", a + 1), &format!("XA-{}", b + 1))).collect();
+            let moves = repair(&o, &edges).expect("a DAG can always be repaired");
+            let mut cur = o.clone();
+            for m in &moves {
+                cur = cur.with_applied(&plan(&cur, m).unwrap());
+            }
+            let consistent = matches!(check_order(&cur, &edges), OrderCheck::Consistent { .. });
+            prop_assert!(consistent);
         }
     }
 }

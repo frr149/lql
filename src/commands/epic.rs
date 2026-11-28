@@ -24,7 +24,88 @@ pub fn run(config: &Config, opts: &EpicOpts) -> Result<(), String> {
             println!("{}", move_output(&client, opts)?);
             Ok(())
         }
+        EpicAction::Check(opts) => {
+            let client = Client::new(&config.auth)?;
+            let (out, consistent) = check_output(&client, &opts.epic_id)?;
+            println!("{out}");
+            if consistent { Ok(()) } else { Err("epic order contradicts its blocking relations".into()) }
+        }
     }
+}
+
+/// `lql epic check`: the report and whether the order is consistent.
+pub(crate) fn check_output(client: &dyn GraphQLClient, epic_ref: &str) -> Result<(String, bool), String> {
+    let epic = find_epic_by_ref(client, epic_ref)?;
+    let project = epic_project(&epic, epic_ref)?;
+    let order = crate::order::read_order(client, &project)?;
+    let edges = project_block_edges(client, &project)?;
+    Ok(render_check(&order, &edges, epic_ref))
+}
+
+pub(crate) fn project_block_edges(
+    client: &dyn GraphQLClient,
+    project: &crate::domain::ids::ProjectRef,
+) -> Result<Vec<crate::domain::relations::BlockEdge>, String> {
+    let relations = crate::order::read_relations(client, project.id.as_str())?;
+    Ok(relations
+        .iter()
+        .flat_map(|(k, e)| crate::domain::relations::block_edges(k, e))
+        .collect())
+}
+
+pub(crate) fn render_check(
+    order: &crate::order::ProjectOrder,
+    edges: &[crate::domain::relations::BlockEdge],
+    epic_ref: &str,
+) -> (String, bool) {
+    use crate::order::{OrderCheck, check_order, repair};
+    match check_order(order, edges) {
+        OrderCheck::Consistent { edges_checked } => (
+            format!("✓ order consistent with {edges_checked} blocking relations"),
+            true,
+        ),
+        OrderCheck::Violated(vs) => {
+            let mut lines = vec![format!("✗ {} issues are above an issue that blocks them:", vs.len())];
+            for v in &vs {
+                lines.push(format!("  {}", v.line()));
+            }
+            match repair(order, edges) {
+                Some(moves) => {
+                    lines.push("Fix (in this order):".into());
+                    for m in moves {
+                        lines.push(format!("  {}", m.command(epic_ref)));
+                    }
+                }
+                None => lines.push("No order satisfies these relations (a blocking cycle).".into()),
+            }
+            (lines.join("\n"), false)
+        }
+    }
+}
+
+/// After placing `keys`, the blocking relations they now contradict (one
+/// relations read). Printed on stderr by the callers.
+pub(crate) fn order_warnings(
+    client: &dyn GraphQLClient,
+    project: &crate::domain::ids::ProjectRef,
+    keys: &[crate::domain::ids::IssueKey],
+) -> Result<Vec<String>, String> {
+    use crate::order::{OrderCheck, check_order, read_order};
+    let edges: Vec<_> = project_block_edges(client, project)?
+        .into_iter()
+        .filter(|e| keys.contains(&e.blocker) || keys.contains(&e.blocked))
+        .collect();
+    if edges.is_empty() {
+        return Ok(Vec::new());
+    }
+    let order = read_order(client, project)?;
+    Ok(match check_order(&order, &edges) {
+        OrderCheck::Consistent { .. } => Vec::new(),
+        OrderCheck::Violated(vs) => vs
+            .iter()
+            .map(|v| format!("{}. Fix: {}", v.line(), v.fix().command("<EPIC>")))
+            .collect(),
+    })
 }
 
 /// The single backing project of an epic, as a typed reference.
@@ -229,13 +310,43 @@ pub(crate) fn view_output(client: &dyn GraphQLClient, opts: &EpicViewOpts) -> Re
     if opts.json {
         Ok(serde_json::to_string_pretty(&epic).unwrap_or_default())
     } else {
-        Ok(format::format_epic_view(&epic, opts.body))
+        let mut out = format::format_epic_view(&epic, opts.body);
+        if opts.relations
+            && let Ok(project) = epic_project(&epic, &opts.epic_id)
+        {
+            // Reuses what was already read: no extra request.
+            let nodes = epic["projects"]["nodes"][0]["issues"]["nodes"].as_array().cloned().unwrap_or_default();
+            let order = crate::order::ProjectOrder::from_nodes(project, &nodes)?;
+            let mut edges = Vec::new();
+            for n in &nodes {
+                let Ok(this) = n["identifier"].as_str().unwrap_or("").parse::<crate::domain::ids::IssueKey>() else {
+                    continue;
+                };
+                for other in n["blocks"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    if let Ok(blocked) = other.parse() {
+                        edges.push(crate::domain::relations::BlockEdge { blocker: this.clone(), blocked });
+                    }
+                }
+            }
+            let (check, consistent) = render_check(&order, &edges, &opts.epic_id);
+            if !consistent {
+                out.push('\n');
+                out.push_str(&check);
+            }
+        }
+        Ok(out)
     }
 }
 
 fn run_add(config: &Config, opts: &EpicAddOpts) -> Result<(), String> {
     let client = Client::new(&config.auth)?;
     println!("{}", add_output(&client, opts)?);
+    let epic = find_epic_by_ref(&client, &opts.epic_id)?;
+    if let Ok(project) = epic_project(&epic, &opts.epic_id) {
+        for w in order_warnings(&client, &project, &opts.issue_ids)? {
+            crate::print_warning(&w, crate::cli::machine_mode());
+        }
+    }
     Ok(())
 }
 
@@ -1304,6 +1415,76 @@ mod tests {
         assert!(crate::cli::Cli::try_parse_from(["lql", "epic", "move", "E", "XA-1"]).is_err());
         assert!(crate::cli::Cli::try_parse_from(["lql", "epic", "move", "E", "XA-1", "--first", "--last"]).is_err());
         assert!(crate::cli::Cli::try_parse_from(["lql", "epic", "move", "E", "nope", "--first"]).is_err());
+    }
+
+    // --- T06: `epic check` ---
+
+    /// The 28-nov epic with its real blocking relations (anonymized).
+    fn fixture_epic() -> (FakeLinear, String, String, std::collections::HashMap<String, String>) {
+        let f = crate::fixtures::Fixture::<crate::fixtures::Anonymized>::load("epic_order_28nov.json");
+        let nodes = f.json()["response"]["issues"]["nodes"].as_array().unwrap().clone();
+        let fake = FakeLinear::new();
+        let (epic, p) = fake.add_epic("E");
+        let mut map = std::collections::HashMap::new();
+        for n in &nodes {
+            let key = fake.add_issue("x", Some(&p), n["sortOrder"].as_f64().unwrap());
+            map.insert(n["identifier"].as_str().unwrap().to_string(), key);
+        }
+        for n in &nodes {
+            for r in n["relations"]["nodes"].as_array().unwrap() {
+                let other = r["relatedIssue"]["identifier"].as_str().unwrap().to_string();
+                if !map.contains_key(&other) {
+                    let k = fake.add_issue("outside", None, 0.0);
+                    map.insert(other.clone(), k);
+                }
+                fake.add_relation(&map[n["identifier"].as_str().unwrap()], r["type"].as_str().unwrap(), &map[&other]);
+            }
+        }
+        (fake, epic, p, map)
+    }
+
+    // AX-17: on 28-nov four issues sat above an issue that blocks them (three
+    // above one blocker, one of them also above a second blocker).
+    #[test]
+    fn test_epic_check_fixture_28nov_four_violations() {
+        let (fake, epic, _, _) = fixture_epic();
+        let (out, consistent) = check_output(&fake, &epic).unwrap();
+        assert!(!consistent);
+        assert_eq!(out.lines().filter(|l| l.contains("which blocks it")).count(), 4, "{out}");
+        // Applying the printed fix makes the epic consistent.
+        for cmd in out.lines().filter(|l| l.trim_start().starts_with("lql epic move")) {
+            let args: Vec<&str> = cmd.split_whitespace().skip(4).collect();
+            move_output(&fake, &move_opts(&epic, &args)).unwrap();
+        }
+        let (out, consistent) = check_output(&fake, &epic).unwrap();
+        assert!(consistent, "{out}");
+    }
+
+    #[test]
+    fn test_epic_view_relations_shows_violations_without_extra_requests() {
+        let (fake, epic, _, _) = fixture_epic();
+        let mut opts = view_opts(&epic);
+        opts.relations = true;
+        let out = view_output(&fake, &opts).unwrap();
+        assert_eq!(out.lines().filter(|l| l.contains("which blocks it")).count(), 4, "{out}");
+        let requests = fake.calls().iter().filter(|c| *c == "projectOrder" || *c == "projectRelations").count();
+        assert_eq!(requests, 2);
+    }
+
+    #[test]
+    fn test_order_warnings_after_placing() {
+        let fake = FakeLinear::new();
+        let (_, p) = fake.add_epic("E");
+        let blocker = fake.add_issue("blocker", Some(&p), 0.0);
+        let blocked = fake.add_issue("blocked", Some(&p), -10.0);
+        fake.add_relation(&blocker, "blocks", &blocked);
+        let project = crate::domain::ids::ProjectRef {
+            id: crate::domain::ids::ProjectId::from_linear(p.clone()),
+            name: "E".into(),
+        };
+        let w = order_warnings(&fake, &project, &[blocked.parse().unwrap()]).unwrap();
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].contains(&format!("--after {blocker}")), "{w:?}");
     }
 
     // --- Bug 3: `epic create` is atomic; a partial failure leaves no orphan ---

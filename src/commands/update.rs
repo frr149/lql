@@ -6,6 +6,21 @@ use crate::format;
 pub fn run(config: &Config, opts: &UpdateOpts) -> Result<(), String> {
     let client = Client::new(&config.auth)?;
     println!("{}", update_output(&client, config, opts)?);
+    if let Some(project_name) = &opts.project {
+        let meta = LinearMeta::fetch(&client)?;
+        let key: crate::domain::ids::IssueKey = opts.issue_id.parse()?;
+        if let Some(team) = meta.teams.iter().find(|t| t.key == key.team().as_str())
+            && let Ok(project) = meta.find_project(team, project_name)
+        {
+            let project = crate::domain::ids::ProjectRef {
+                id: crate::domain::ids::ProjectId::from_linear(project.id.clone()),
+                name: project.name.clone(),
+            };
+            for w in crate::commands::epic::order_warnings(&client, &project, &[key])? {
+                crate::print_warning(&w, crate::cli::machine_mode());
+            }
+        }
+    }
     Ok(())
 }
 
