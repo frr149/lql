@@ -194,6 +194,10 @@ mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) {
       id
       identifier
       title
+      description
+      priority
+      dueDate
+      sortOrder
       state {
         name
         type
@@ -202,6 +206,13 @@ mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) {
         nodes {
           name
         }
+      }
+      project {
+        id
+        name
+      }
+      team {
+        key
       }
     }
   }

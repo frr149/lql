@@ -149,10 +149,6 @@ pub fn format_created(issue: &Value) -> String {
     format!("✓ {id} created [{state_name}]{label_str} \u{2014} {title}\n  {url}")
 }
 
-/// Formato update: ✓ ID OldState → NewState
-pub fn format_updated(id: &str, old_state: &str, new_state: &str) -> String {
-    format!("✓ {id} {old_state} → {new_state}")
-}
 
 /// Formato view: detalle completo
 pub fn format_view(issue: &Value) -> String {
@@ -923,11 +919,6 @@ mod tests {
     }
 
     // ERR-58: update output
-    #[test]
-    fn test_format_updated() {
-        let output = format_updated("TEST-101", "Backlog", "Done");
-        assert_eq!(output, "✓ TEST-101 Backlog → Done");
-    }
 
     #[test]
     fn test_format_comments_with_body() {
