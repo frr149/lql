@@ -19,7 +19,47 @@ pub fn run(config: &Config, opts: &EpicOpts) -> Result<(), String> {
         EpicAction::Add(opts) => run_add(config, opts),
         EpicAction::Update(opts) => run_update(config, opts),
         EpicAction::Comment(opts) => run_comment(config, opts),
+        EpicAction::Move(opts) => {
+            let client = Client::new(&config.auth)?;
+            println!("{}", move_output(&client, opts)?);
+            Ok(())
+        }
     }
+}
+
+/// The single backing project of an epic, as a typed reference.
+pub(crate) fn epic_project(epic: &Value, epic_ref: &str) -> Result<crate::domain::ids::ProjectRef, String> {
+    let id = require_backing_project_id(epic, epic_ref)?;
+    let name = epic["projects"]["nodes"][0]["name"].as_str().unwrap_or("project").to_string();
+    Ok(crate::domain::ids::ProjectRef {
+        id: crate::domain::ids::ProjectId::from_linear(id),
+        name,
+    })
+}
+
+/// `lql epic move`: read, plan, write, re-read; prints the order read back.
+pub(crate) fn move_output(client: &dyn GraphQLClient, opts: &crate::cli::EpicMoveOpts) -> Result<String, String> {
+    use crate::order::{MoveBlock, MovePlan, MoveRequest, move_in_project};
+    // Validated before any request: block and anchor (M3).
+    let block = MoveBlock::new(opts.issue_ids.clone())?;
+    let req = MoveRequest::new(block, opts.position.target()).map_err(|e| e.to_string())?;
+    let epic = find_epic_by_ref(client, &opts.epic_id)?;
+    let project = epic_project(&epic, &opts.epic_id)?;
+    let (plan, back) = move_in_project(client, &project, &req)?;
+    let mut lines = Vec::new();
+    for key in req.block().keys() {
+        let report = back.report(key).map_err(|e| e.to_string())?;
+        let verb = match plan {
+            MovePlan::AlreadyInPlace => "already in place",
+            MovePlan::Moves(_) => "moved",
+        };
+        lines.push(format!("✓ {key} {verb}: {}", report.line()));
+    }
+    for p in back.order().issues() {
+        let mark = if req.block().keys().contains(&p.issue.key) { "*" } else { " " };
+        lines.push(format!("  {mark}{:>3} {}", p.rank, p.issue.key));
+    }
+    Ok(lines.join("\n"))
 }
 
 fn run_create(config: &Config, opts: &EpicCreateOpts) -> Result<(), String> {
@@ -1168,6 +1208,72 @@ mod tests {
             assert!(r.contains(k.as_str()), "{k} lost: {r}");
         }
         assert!(fake.calls().contains(&"issueRelations".to_string()));
+    }
+
+    // --- T04: `epic move` ---
+
+    fn move_opts(epic: &str, args: &[&str]) -> crate::cli::EpicMoveOpts {
+        use clap::Parser;
+        let mut argv = vec!["lql", "epic", "move", epic];
+        argv.extend_from_slice(args);
+        match crate::cli::Cli::try_parse_from(argv).unwrap().command {
+            crate::cli::Command::Epic(e) => match e.action {
+                EpicAction::Move(m) => m,
+                _ => unreachable!(),
+            },
+            _ => unreachable!(),
+        }
+    }
+
+    fn seeded(n: usize) -> (FakeLinear, String, String, Vec<String>) {
+        let fake = FakeLinear::new();
+        let (epic, p) = fake.add_epic("E");
+        let keys = (0..n).map(|i| fake.add_issue("x", Some(&p), 1000.0 * i as f64)).collect();
+        (fake, epic, p, keys)
+    }
+
+    #[test]
+    fn test_epic_move_after_and_idempotent() {
+        let (fake, epic, p, k) = seeded(4);
+        let opts = move_opts(&epic, &[&k[3], "--after", &k[0]]);
+        let out = move_output(&fake, &opts).unwrap();
+        assert_eq!(fake.order_of(&p), [k[0].clone(), k[3].clone(), k[1].clone(), k[2].clone()]);
+        assert!(out.contains(&format!("{} moved: project \"E\": position 2/4 (after {}; before {})", k[3], k[0], k[1])), "{out}");
+        let before = fake.mutation_count();
+        let again = move_output(&fake, &opts).unwrap();
+        assert!(again.contains("already in place"), "{again}");
+        assert_eq!(fake.mutation_count(), before, "a repeated move sends no mutation");
+    }
+
+    #[test]
+    fn test_epic_move_anchor_not_in_epic_mutates_nothing() {
+        let (fake, epic, _, k) = seeded(2);
+        let outsider = fake.add_issue("outside", None, 0.0);
+        let err = move_output(&fake, &move_opts(&epic, &[&k[0], "--after", &outsider])).unwrap_err();
+        assert!(err.contains("not in project") && err.contains("\"E\""), "{err}");
+        assert_eq!(fake.mutation_count(), 0);
+        let err = move_output(&fake, &move_opts(&epic, &[&outsider, "--first"])).unwrap_err();
+        assert!(err.contains("lql epic add"), "{err}");
+    }
+
+    #[test]
+    fn test_epic_move_output_reads_back() {
+        // Linear stores another value than requested: the output must show
+        // where the issue really is, not where the plan put it.
+        let (fake, epic, p, k) = seeded(3);
+        // Plan: first (-1000). Stored: -1000 + 1500 = 500, between k0 and k1.
+        fake.adverse(|a| a.store_sort_order_offset = Some(1500.0));
+        let out = move_output(&fake, &move_opts(&epic, &[&k[2], "--first"])).unwrap();
+        assert_eq!(fake.order_of(&p)[1], k[2]);
+        assert!(out.contains("position 2/3"), "neither the plan (1) nor the old place (3): {out}");
+    }
+
+    #[test]
+    fn test_epic_move_requires_exactly_one_position() {
+        use clap::Parser;
+        assert!(crate::cli::Cli::try_parse_from(["lql", "epic", "move", "E", "XA-1"]).is_err());
+        assert!(crate::cli::Cli::try_parse_from(["lql", "epic", "move", "E", "XA-1", "--first", "--last"]).is_err());
+        assert!(crate::cli::Cli::try_parse_from(["lql", "epic", "move", "E", "nope", "--first"]).is_err());
     }
 
     // --- Bug 3: `epic create` is atomic; a partial failure leaves no orphan ---

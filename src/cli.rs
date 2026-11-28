@@ -1,4 +1,6 @@
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
+use crate::domain::ids::IssueKey;
+use crate::order::Target;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static MACHINE_MODE: AtomicBool = AtomicBool::new(false);
@@ -404,6 +406,82 @@ pub enum EpicAction {
     Update(EpicUpdateOpts),
     /// Add a comment to an epic (initiative + backing project, if any)
     Comment(EpicCommentOpts),
+    /// Move issues to a position of the epic (Linear's manual order)
+    Move(EpicMoveOpts),
+}
+
+/// Where to put issues in a project's manual order. At most one; with none,
+/// the caller's default applies (D2: last).
+#[derive(Args, Debug, Clone, Default)]
+#[group(required = false, multiple = false)]
+pub struct PositionArgs {
+    /// Put the issue(s) at the top of the project's order
+    #[arg(long)]
+    pub first: bool,
+    /// Put the issue(s) at the bottom (default when a project is involved)
+    #[arg(long)]
+    pub last: bool,
+    /// Put the issue(s) right after this issue
+    #[arg(long, value_name = "ID")]
+    pub after: Option<IssueKey>,
+    /// Put the issue(s) right before this issue
+    #[arg(long, value_name = "ID")]
+    pub before: Option<IssueKey>,
+}
+
+/// Same as `PositionArgs`, but exactly one is required.
+#[derive(Args, Debug, Clone)]
+#[group(required = true, multiple = false)]
+pub struct RequiredPositionArgs {
+    /// Put the issue(s) at the top of the project's order
+    #[arg(long)]
+    pub first: bool,
+    /// Put the issue(s) at the bottom
+    #[arg(long)]
+    pub last: bool,
+    /// Put the issue(s) right after this issue
+    #[arg(long, value_name = "ID")]
+    pub after: Option<IssueKey>,
+    /// Put the issue(s) right before this issue
+    #[arg(long, value_name = "ID")]
+    pub before: Option<IssueKey>,
+}
+
+fn target_of(first: bool, last: bool, after: &Option<IssueKey>, before: &Option<IssueKey>) -> Option<Target> {
+    match (first, last, after, before) {
+        (true, _, _, _) => Some(Target::First),
+        (_, true, _, _) => Some(Target::Last),
+        (_, _, Some(a), _) => Some(Target::After(a.clone())),
+        (_, _, _, Some(b)) => Some(Target::Before(b.clone())),
+        _ => None,
+    }
+}
+
+impl PositionArgs {
+    /// `None` = no flag given; resolved to the default once, at the border.
+    pub fn target(&self) -> Option<Target> {
+        target_of(self.first, self.last, &self.after, &self.before)
+    }
+}
+
+impl RequiredPositionArgs {
+    pub fn target(&self) -> Target {
+        target_of(self.first, self.last, &self.after, &self.before)
+            .expect("clap requires exactly one position flag")
+    }
+}
+
+#[derive(Parser, Debug)]
+pub struct EpicMoveOpts {
+    /// Epic ID (slugId, UUID, or Linear URL)
+    pub epic_id: String,
+
+    /// Issues to move, kept together in this order
+    #[arg(required = true)]
+    pub issue_ids: Vec<IssueKey>,
+
+    #[command(flatten)]
+    pub position: RequiredPositionArgs,
 }
 
 #[derive(Parser, Debug)]
@@ -654,7 +732,7 @@ pub fn command_prefers_machine_mode(command: &Command) -> bool {
             EpicAction::View(view) => view.json,
             EpicAction::Add(_) => false,
             EpicAction::Update(update) => update.json,
-            EpicAction::Comment(_) => false,
+            EpicAction::Comment(_) | EpicAction::Move(_) => false,
         },
         Command::Project(opts) => match &opts.action {
             ProjectAction::Create(create) => create.json,
