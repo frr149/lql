@@ -4,7 +4,7 @@
 build:
     cargo build
 
-# Tests unitarios (270, sin API)
+# Tests (unitarios, propiedades y meta-tests; sin red)
 test:
     cargo test
 
