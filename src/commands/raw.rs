@@ -4,6 +4,32 @@ use crate::config::Config;
 
 pub fn run(config: &Config, opts: &RawOpts) -> Result<(), String> {
     let client = Client::new(&config.auth)?;
+    let (stdout, entry) = raw_output(&client, opts)?;
+    println!("{stdout}");
+    // Advice goes to stderr only: stdout stays pure JSON.
+    if std::env::var_os("LQL_RAW_QUIET").is_none() {
+        eprintln!("{}", crate::domain::raw::hint(entry.need));
+    }
+    if let Some(dir) = dirs::home_dir().map(|h| h.join(".local/share/lql")) {
+        // Never fatal: the log is for measuring gaps, not for running raw.
+        let _ = append_log(&dir, &entry);
+    }
+    Ok(())
+}
+
+/// Appends one `RawLogEntry` (no values, by type) to `<dir>/raw.jsonl`.
+pub(crate) fn append_log(dir: &std::path::Path, entry: &crate::domain::raw::RawLogEntry) -> std::io::Result<()> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir)?;
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("raw.jsonl"))?;
+    writeln!(f, "{}", serde_json::to_string(entry).map_err(std::io::Error::other)?)
+}
+
+/// Runs the query; returns the JSON for stdout and the log entry.
+pub(crate) fn raw_output(
+    client: &dyn GraphQLClient,
+    opts: &RawOpts,
+) -> Result<(String, crate::domain::raw::RawLogEntry), String> {
 
     // Obtener query: inline > fichero
     let query = if let Some(ref q) = opts.query {
@@ -38,13 +64,47 @@ pub fn run(config: &Config, opts: &RawOpts) -> Result<(), String> {
         }
     }
 
+    let parsed = crate::domain::raw::parse_query(&query);
+    let entry = crate::domain::raw::RawLogEntry::new(&parsed, chrono::Utc::now().to_rfc3339());
     let data = client.query(&query, variables)?;
+    Ok((serde_json::to_string_pretty(&data).unwrap_or_default(), entry))
+}
 
-    // Output: JSON crudo formateado
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&data).unwrap_or_default()
-    );
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake_linear::FakeLinear;
 
-    Ok(())
+    #[test]
+    fn test_raw_note_goes_to_stderr_only() {
+        // stdout is exactly the JSON; the note is a separate value for stderr.
+        let fake = FakeLinear::new();
+        let opts = RawOpts {
+            query: Some(crate::queries::VIEWER_QUERY.to_string()),
+            file: None,
+            vars: None,
+            vars_file: None,
+        };
+        let (stdout, entry) = raw_output(&fake, &opts).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is pure JSON");
+        assert!(v["viewer"].is_object());
+        assert!(!stdout.contains("note:"));
+        assert!(crate::domain::raw::hint(entry.need).starts_with("note:"));
+    }
+
+    #[test]
+    fn test_raw_log_failure_is_non_fatal() {
+        let p = crate::domain::raw::parse_query("{ viewer { id } }");
+        let entry = crate::domain::raw::RawLogEntry::new(&p, "t".into());
+        // A file where a directory should be: the write fails, and only returns Err.
+        let blocker = std::env::temp_dir().join(format!("lql-raw-log-{}", std::process::id()));
+        std::fs::write(&blocker, b"x").unwrap();
+        assert!(append_log(&blocker, &entry).is_err());
+        std::fs::remove_file(&blocker).ok();
+        let dir = std::env::temp_dir().join(format!("lql-raw-log-ok-{}", std::process::id()));
+        append_log(&dir, &entry).unwrap();
+        let line = std::fs::read_to_string(dir.join("raw.jsonl")).unwrap();
+        assert!(line.contains("\"roots\":[\"viewer\"]"), "{line}");
+        std::fs::remove_dir_all(dir).ok();
+    }
 }
