@@ -1,0 +1,28 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "9ff95f5b3317b6d492674b2dfd5f080b26574eb7ebf67f8601a691953365728f"
+  },
+  "payload": {
+    "case": 10,
+    "date": "2026-11-18",
+    "needs": [
+      "relations"
+    ],
+    "queries": [
+      "query { issue(id:\"XA-3\"){ relations{nodes{type relatedIssue{identifier}}} inverseRelations{nodes{type issue{identifier}}} } }",
+      "query { issue(id:\"XA-23\"){ relations{nodes{type relatedIssue{identifier}}} inverseRelations{nodes{type issue{identifier}}} } }"
+    ],
+    "response": {
+      "issue": {
+        "relations": {
+          "nodes": []
+        },
+        "inverseRelations": {
+          "nodes": []
+        }
+      }
+    },
+    "error": null
+  }
+}

@@ -1,3 +1,4 @@
+use crate::domain::sort::SortKey;
 use crate::cli::{self, ListOpts};
 use crate::client::{Client, GraphQLClient, LinearMeta};
 use crate::config::Config;
@@ -121,22 +122,25 @@ pub fn run(config: &Config, opts: &ListOpts) -> Result<(), String> {
         filter["dueDate"] = serde_json::json!({"lt": today});
     }
 
+    if let Some(ref since) = opts.canceled_since {
+        apply_canceled_since(&mut filter, since, opts.state.is_some())?;
+    }
+
     let limit = if opts.all {
         250 // Linear max
     } else {
         opts.limit.unwrap_or(config.defaults.limit)
     };
 
-    let sort = cli::normalize_sort(&opts.sort);
-    let sort_client_side = !matches!(sort.as_str(), "updatedAt" | "createdAt");
+    // Resolved once at the border: flag > [defaults] sort.
+    let sort = opts.sort.unwrap_or(config.defaults.sort);
 
     let mut variables = serde_json::json!({
         "filter": filter,
         "first": limit,
     });
-    // Solo pasar orderBy si es un valor válido de la API
-    if !sort_client_side {
-        variables["orderBy"] = serde_json::json!(sort);
+    if let Some(order_by) = sort.api_order_by() {
+        variables["orderBy"] = serde_json::json!(order_by);
     }
 
     let data = client.query(crate::queries::ISSUES_QUERY, variables)?;
@@ -147,18 +151,7 @@ pub fn run(config: &Config, opts: &ListOpts) -> Result<(), String> {
         .and_then(|n| n.as_array())
         .ok_or("Could not parse issues from response")?;
 
-    // Sort client-side para priority (no soportado por API)
-    let issues: Vec<&serde_json::Value> = if sort_client_side {
-        let mut sorted: Vec<&serde_json::Value> = issues_raw.iter().collect();
-        // priority 0 = none, va al final; 1 = urgent va primero
-        sorted.sort_by_key(|i| {
-            let p = i.get("priority").and_then(|p| p.as_u64()).unwrap_or(0);
-            if p == 0 { 5 } else { p } // none (0) después de low (4)
-        });
-        sorted
-    } else {
-        issues_raw.iter().collect()
-    };
+    let issues = order_issues(issues_raw, sort);
 
     if opts.json {
         for issue in &issues {
@@ -172,4 +165,88 @@ pub fn run(config: &Config, opts: &ListOpts) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// `--canceled-since DATE`: canceled (or duplicate) issues canceled on or
+/// after that day. Replaces the state filter, which would hide them.
+pub(crate) fn apply_canceled_since(
+    filter: &mut serde_json::Value,
+    since: &str,
+    explicit_state: bool,
+) -> Result<(), String> {
+    // An explicit --state would be overwritten: refuse instead of dropping it.
+    if explicit_state {
+        return Err("--canceled-since already filters by state canceled; drop --state".into());
+    }
+    let date = chrono::NaiveDate::parse_from_str(since, "%Y-%m-%d")
+        .map_err(|_| format!("--canceled-since expects YYYY-MM-DD, got \"{since}\""))?;
+    filter["canceledAt"] = serde_json::json!({"gte": format!("{date}T00:00:00.000Z")});
+    filter["state"] = serde_json::json!({"type": {"in": ["canceled"]}});
+    Ok(())
+}
+
+/// Client-side ordering for the keys Linear cannot sort by.
+pub(crate) fn order_issues(issues: &[serde_json::Value], sort: SortKey) -> Vec<&serde_json::Value> {
+    let mut sorted: Vec<&serde_json::Value> = issues.iter().collect();
+    match sort {
+        // priority 0 = none goes last; 1 = urgent first
+        SortKey::Priority => sorted.sort_by_key(|i| {
+            let p = i.get("priority").and_then(|p| p.as_u64()).unwrap_or(0);
+            if p == 0 { 5 } else { p }
+        }),
+        SortKey::Manual => sorted.sort_by(|a, b| {
+            let so = |v: &serde_json::Value| v["sortOrder"].as_f64().unwrap_or(f64::INFINITY);
+            so(a).total_cmp(&so(b))
+        }),
+        SortKey::Updated | SortKey::Created => {}
+    }
+    sorted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_canceled_since_filter_matches_only_recent_cancellations() {
+        use crate::client::GraphQLClient;
+        let fake = crate::fake_linear::FakeLinear::new();
+        let old = fake.add_issue("old", None, 0.0);
+        let new = fake.add_issue("new", None, 1.0);
+        let open = fake.add_issue("open", None, 2.0);
+        {
+            let mut s = fake.state.borrow_mut();
+            for (i, at) in [(0, "2026-09-29T19:27:01.000Z"), (1, "2026-11-27T10:00:00.000Z")] {
+                s.issues[i].state = "state-XA-canceled".into();
+                s.issues[i].canceled_at = Some(at.into());
+            }
+        }
+        let mut filter = serde_json::json!({"state": {"type": {"in": ["backlog"]}}});
+        apply_canceled_since(&mut filter, "2026-11-01", false).unwrap();
+        let data = fake.query(crate::queries::ISSUES_QUERY, serde_json::json!({"filter": filter, "first": 50})).unwrap();
+        let keys: Vec<&str> = data["issues"]["nodes"].as_array().unwrap().iter().map(|n| n["identifier"].as_str().unwrap()).collect();
+        assert_eq!(keys, [new.as_str()]);
+        let _ = (old, open);
+        assert!(apply_canceled_since(&mut filter, "yesterday", false).is_err());
+        assert!(apply_canceled_since(&mut filter, "2026-11-01", true).unwrap_err().contains("drop --state"));
+    }
+
+    #[test]
+    fn test_list_manual_sort_client_side() {
+        let issues = vec![
+            serde_json::json!({"identifier": "XA-1", "sortOrder": 3.0, "priority": 1}),
+            serde_json::json!({"identifier": "XA-2", "sortOrder": -1.0, "priority": 0}),
+            serde_json::json!({"identifier": "XA-3", "sortOrder": 2.0, "priority": 2}),
+        ];
+        let keys: Vec<&str> = order_issues(&issues, SortKey::Manual)
+            .iter()
+            .map(|i| i["identifier"].as_str().unwrap())
+            .collect();
+        assert_eq!(keys, ["XA-2", "XA-3", "XA-1"]);
+        let keys: Vec<&str> = order_issues(&issues, SortKey::Priority)
+            .iter()
+            .map(|i| i["identifier"].as_str().unwrap())
+            .collect();
+        assert_eq!(keys, ["XA-1", "XA-3", "XA-2"]);
+    }
 }

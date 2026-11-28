@@ -1,0 +1,19 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "aafc6c578f71ceb8393d7f0185b809f30776b99d77f3bfeb7e756769ead3dc61"
+  },
+  "payload": {
+    "case": 11,
+    "date": "2026-11-25",
+    "needs": [
+      "field_lookup"
+    ],
+    "queries": [
+      "query($id:String!){issue(id:$id){description comments(first:50){nodes{body}}}}",
+      "query{initiatives(filter:{name:{eq:\"literal-2\"}}){nodes{description content}}}"
+    ],
+    "response": null,
+    "error": null
+  }
+}

@@ -1,160 +1,168 @@
 use crate::cli::{self, UpdateOpts};
 use crate::client::{Client, GraphQLClient, LinearMeta};
 use crate::config::Config;
-use crate::format;
 
 pub fn run(config: &Config, opts: &UpdateOpts) -> Result<(), String> {
     let client = Client::new(&config.auth)?;
-    let meta = LinearMeta::fetch(&client)?;
+    println!("{}", update_output(&client, config, opts)?);
+    if let Some(project_name) = &opts.project {
+        // Advisory, after a successful write: never fails the command.
+        let mode = crate::cli::machine_mode();
+        let check = || -> Result<Vec<String>, String> {
+            let meta = LinearMeta::fetch(&client)?;
+            let key: crate::domain::ids::IssueKey = opts.issue_id.parse()?;
+            let team = meta.find_team(key.team().as_str())?;
+            let project = meta.find_project(team, project_name)?;
+            let project = crate::domain::ids::ProjectRef {
+                id: crate::domain::ids::ProjectId::from_linear(project.id.clone()),
+                name: project.name.clone(),
+            };
+            crate::commands::epic::order_warnings(&client, &project, &[key], None)
+        };
+        match check() {
+            Ok(ws) => ws.iter().for_each(|w| crate::print_warning(w, mode)),
+            Err(e) => crate::print_warning(&format!("could not check the order: {e}"), mode),
+        }
+    }
+    Ok(())
+}
 
-    // Resolver issue por identifier
-    let issue = find_issue_by_identifier(&client, &opts.issue_id)?;
+pub(crate) fn update_output(
+    client: &dyn GraphQLClient,
+    config: &Config,
+    opts: &UpdateOpts,
+) -> Result<String, String> {
+    use crate::domain::ids::{LabelId, ProjectId, ProjectRef, StateId, TeamId};
+    use crate::domain::update::{
+        DueChange, FieldChange, PlacementRequest, Priority, ProjectChange, UpdateRequest, diff,
+    };
+    let meta = LinearMeta::fetch(client)?;
+    let explicit_target = opts.position.target();
+    if opts.project.is_none() && explicit_target.is_some() {
+        return Err("--first/--last/--after/--before need --project here; to reorder inside an epic use: lql epic move <EPIC> <ID> --after <ID>".into());
+    }
+
+    let issue = find_issue_by_identifier(client, &opts.issue_id)?;
     let issue_uuid = issue
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or("Could not get issue UUID")?;
-    let old_state = issue
-        .get("state")
-        .and_then(|s| s.get("name"))
-        .and_then(|n| n.as_str())
-        .unwrap_or("Unknown");
+    let key = issue["identifier"].as_str().unwrap_or(&opts.issue_id).to_string();
     let team_key = issue
         .get("team")
         .and_then(|t| t.get("key"))
         .and_then(|k| k.as_str())
         .ok_or("Issue has no team")?;
-
     let team = meta.find_team(team_key)?;
 
-    // Construir input
-    let mut input = serde_json::json!({});
-    let mut has_changes = false;
-
-    // Move to different team
+    // Every requested change, resolved to Linear ids at the border (M10).
+    let mut changes = Vec::new();
     if let Some(ref target_team_key) = opts.team {
-        let target_team = meta.find_team(target_team_key)?;
-        input["teamId"] = serde_json::json!(target_team.id);
-        has_changes = true;
+        changes.push(FieldChange::Team { id: TeamId::from_linear(meta.find_team(target_team_key)?.id.clone()) });
     }
-
-    // Estado
-    let mut new_state_name = old_state.to_string();
     if let Some(ref state_str) = opts.state {
-        let effective_team = if let Some(ref target_key) = opts.team {
-            meta.find_team(target_key)?
-        } else {
-            team
+        let effective_team = match opts.team {
+            Some(ref target_key) => meta.find_team(target_key)?,
+            None => team,
         };
-        let state =
-            meta.find_state_for_mutation(effective_team, state_str, &config.state_aliases)?;
-        input["stateId"] = serde_json::json!(state.id);
-        new_state_name = state.name.clone();
-        has_changes = true;
+        let state = meta.find_state_for_mutation(effective_team, state_str, &config.state_aliases)?;
+        changes.push(FieldChange::State { id: StateId::from_linear(state.id.clone()) });
     }
-
-    // Prioridad
     if let Some(ref prio) = opts.priority {
         let p = cli::normalize_priority(prio, &config.priority_aliases)?;
-        input["priority"] = serde_json::json!(p);
-        has_changes = true;
+        changes.push(FieldChange::Priority(Priority::from_linear(u64::from(p))));
     }
-
-    // Proyecto
     if let Some(ref project_name) = opts.project {
         let project = meta.find_project(team, project_name)?;
-        input["projectId"] = serde_json::json!(project.id);
-        has_changes = true;
+        changes.push(FieldChange::Project(ProjectChange::Into {
+            project: ProjectRef {
+                id: ProjectId::from_linear(project.id.clone()),
+                name: project.name.clone(),
+            },
+            placement: explicit_target.clone().map_or(PlacementRequest::DefaultLast, PlacementRequest::At),
+        }));
     }
-
     // Labels (additive). Current labels are preserved by ID. Re-resolving them by
-    // name would be lossy: any name that failed to resolve would be silently
-    // dropped from the replacement set, deleting a label the user never touched
-    // (issueUpdate.labelIds replaces, it does not append). See /types V8b.
+    // name would be lossy (issueUpdate.labelIds replaces). See /types V8b.
     if let Some(ref label_names) = opts.label {
-        let mut all_label_ids: Vec<serde_json::Value> = issue
-            .get("labels")
-            .and_then(|l| l.get("nodes"))
-            .and_then(|n| n.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|l| l.get("id").and_then(|i| i.as_str()))
-                    .map(|id| serde_json::json!(id))
-                    .collect()
-            })
-            .unwrap_or_default();
-
+        let mut ids: Vec<LabelId> = issue["labels"]["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| l["id"].as_str().map(LabelId::from_linear))
+            .collect();
         for name in label_names {
-            let label = meta.find_label_for_team(team, name)?;
-            let id = serde_json::json!(label.id);
-            if !all_label_ids.contains(&id) {
-                all_label_ids.push(id);
+            let label = LabelId::from_linear(meta.find_label_for_team(team, name)?.id.clone());
+            if !ids.contains(&label) {
+                ids.push(label);
             }
         }
-        input["labelIds"] = serde_json::json!(all_label_ids);
-        has_changes = true;
+        changes.push(FieldChange::Labels { ids });
     }
-
-    // Título
     if let Some(ref title) = opts.title {
-        input["title"] = serde_json::json!(title);
-        has_changes = true;
+        changes.push(FieldChange::Title(title.clone()));
     }
-
-    // Descripción
     if let Some(ref desc) = opts.description {
-        input["description"] = serde_json::json!(desc);
-        has_changes = true;
+        changes.push(FieldChange::Description(desc.clone()));
     }
     if let Some(ref path) = opts.description_file {
         let content = std::fs::read_to_string(path)
             .map_err(|e| format!("Could not read description file {path}: {e}"))?;
-        input["description"] = serde_json::json!(content);
-        has_changes = true;
+        changes.push(FieldChange::Description(content));
     }
-
-    // Due date
     if let Some(ref due) = opts.due {
-        let date = crate::commands::create::parse_due_date_pub(due)?;
-        input["dueDate"] = serde_json::json!(date);
-        has_changes = true;
+        changes.push(FieldChange::Due(DueChange::parse(due)?));
     }
+    let request = UpdateRequest::new(changes)?;
 
-    if !has_changes {
-        return Err(
-            "No changes specified. Use --state, --priority, --label, --title, --project, --team, or --due."
-                .to_string(),
-        );
-    }
-
-    let variables = serde_json::json!({
-        "id": issue_uuid,
-        "input": input,
-    });
-
-    let data = client.query(crate::queries::UPDATE_MUTATION, variables)?;
-
-    let success = data
-        .get("issueUpdate")
-        .and_then(|u| u.get("success"))
-        .and_then(|s| s.as_bool())
-        .unwrap_or(false);
-
-    if !success {
+    let variables = serde_json::json!({ "id": issue_uuid, "input": request.input() });
+    let data = client.query(crate::queries::UPDATE_MUTATION, variables).map_err(|e| {
+        if e.contains("missing duplicate relation") {
+            format!(
+                "Linear requires a duplicate relation first: lql relate {key} duplicate-of <CANONICAL>, then retry ({e})"
+            )
+        } else {
+            e
+        }
+    })?;
+    if data["issueUpdate"]["success"].as_bool() != Some(true) {
         return Err(format!("Failed to update {}", opts.issue_id));
     }
+    let after = data["issueUpdate"]["issue"].clone();
+    let outcome = diff(&issue, &after);
 
-    if opts.json {
-        if let Some(updated) = data.get("issueUpdate").and_then(|u| u.get("issue")) {
-            println!("{}", format::format_issue_json(updated));
+    // Placement derives from the project change itself (M10). An issue that
+    // was already in that project is not moved unless a position was asked.
+    let before_project = issue["project"]["id"].as_str().map(str::to_string);
+    let placement = match request.project_change() {
+        Some(ProjectChange::Into { project, placement }) => {
+            let k: crate::domain::ids::IssueKey = key.parse()?;
+            let stays = before_project.as_deref() == Some(project.id.as_str())
+                && *placement == PlacementRequest::DefaultLast;
+            let report = if stays {
+                crate::order::confirm(client, project, &k)?
+            } else {
+                crate::order::place_existing(client, project, &[k], &placement.target())?.remove(0)
+            };
+            crate::order::Placement::Placed(report)
         }
-    } else {
-        println!(
-            "{}",
-            format::format_updated(&opts.issue_id, old_state, &new_state_name)
-        );
-    }
+        None => crate::order::Placement::NoProject,
+    };
 
-    Ok(())
+    Ok(if opts.json {
+        let mut v = outcome.to_json(&key);
+        if let crate::order::Placement::Placed(report) = &placement
+            && let (Some(obj), serde_json::Value::Object(pos)) = (v.as_object_mut(), report.to_json())
+        {
+            obj.extend(pos);
+        }
+        v.to_string()
+    } else {
+        match &placement {
+            crate::order::Placement::Placed(report) => format!("{}\n  {}", outcome.line(&key), report.line()),
+            crate::order::Placement::NoProject => outcome.line(&key),
+        }
+    })
 }
 
 /// Busca una issue por identifier (PROD-587) y devuelve los datos
@@ -163,7 +171,8 @@ pub fn find_issue_by_identifier(
     identifier: &str,
 ) -> Result<serde_json::Value, String> {
     // Parsear team key y number del identifier
-    let (team_key, number) = parse_identifier(identifier)?;
+    let key: crate::domain::ids::IssueKey = identifier.parse()?;
+    let (team_key, number) = (key.team().to_string(), key.number());
 
     let filter = serde_json::json!({
         "team": {"key": {"eq": team_key}},
@@ -185,86 +194,16 @@ pub fn find_issue_by_identifier(
         .ok_or_else(|| format!("{identifier} not found."))
 }
 
-/// Parsea un identifier (PROD-587) en (team_key, number)
-pub fn parse_identifier(identifier: &str) -> Result<(String, u32), String> {
-    let parts: Vec<&str> = identifier.splitn(2, '-').collect();
-    if parts.len() != 2 {
-        return Err(format!(
-            "Invalid issue identifier \"{identifier}\". Expected format: TEAM-123"
-        ));
-    }
-    let team_key = parts[0].to_uppercase();
-    let number: u32 = parts[1]
-        .parse()
-        .map_err(|_| format!("Invalid issue number in \"{identifier}\""))?;
-    Ok((team_key, number))
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::GraphQLClient;
-
-    struct MockClient {
-        response: Result<serde_json::Value, String>,
-    }
-
-    impl GraphQLClient for MockClient {
-        fn query(
-            &self,
-            _query: &str,
-            _variables: serde_json::Value,
-        ) -> Result<serde_json::Value, String> {
-            self.response.clone()
-        }
-    }
-
-    // --- Identifier parsing ---
-
-    #[test]
-    fn test_parse_identifier_valid() {
-        let (team, num) = parse_identifier("PROD-587").unwrap();
-        assert_eq!(team, "PROD");
-        assert_eq!(num, 587);
-    }
-
-    #[test]
-    fn test_parse_identifier_lowercase() {
-        let (team, num) = parse_identifier("prod-587").unwrap();
-        assert_eq!(team, "PROD");
-        assert_eq!(num, 587);
-    }
-
-    #[test]
-    fn test_parse_identifier_invalid_no_dash() {
-        assert!(parse_identifier("PROD587").is_err());
-    }
-
-    #[test]
-    fn test_parse_identifier_invalid_no_number() {
-        assert!(parse_identifier("PROD-abc").is_err());
-    }
-
-    #[test]
-    fn test_parse_identifier_invalid_empty() {
-        assert!(parse_identifier("").is_err());
-    }
-
-    #[test]
-    fn test_parse_identifier_tool_team() {
-        let (team, num) = parse_identifier("TOOL-33").unwrap();
-        assert_eq!(team, "TOOL");
-        assert_eq!(num, 33);
-    }
+    use crate::fake_linear::{Fault, FakeLinear};
 
     // --- ERR-53: issue no encontrada (API devuelve nodes vacío) ---
     #[test]
     fn test_find_issue_not_found_empty_nodes() {
-        let client = MockClient {
-            response: Ok(serde_json::json!({
-                "issues": {"nodes": []}
-            })),
-        };
+        let client = FakeLinear::new();
         let err = find_issue_by_identifier(&client, "PROD-99999").unwrap_err();
         assert!(err.contains("PROD-99999 not found"), "{err}");
     }
@@ -272,9 +211,11 @@ mod tests {
     // ERR-53b: API devuelve error GraphQL
     #[test]
     fn test_find_issue_api_error() {
-        let client = MockClient {
-            response: Err("Linear API error: Entity not found".to_string()),
-        };
+        let client = FakeLinear::new();
+        client.fault(
+            "issueByIdentifier",
+            Fault::Error("Linear API error: Entity not found".to_string()),
+        );
         let err = find_issue_by_identifier(&client, "PROD-99999").unwrap_err();
         assert!(err.contains("Entity not found"), "{err}");
     }
@@ -282,9 +223,8 @@ mod tests {
     // ERR-53c: API devuelve estructura inesperada
     #[test]
     fn test_find_issue_malformed_response() {
-        let client = MockClient {
-            response: Ok(serde_json::json!({"something": "else"})),
-        };
+        let client = FakeLinear::new();
+        client.fault("issueByIdentifier", Fault::Respond(serde_json::json!({"something": "else"})));
         let err = find_issue_by_identifier(&client, "PROD-587").unwrap_err();
         assert!(err.contains("not found"), "{err}");
     }
@@ -306,7 +246,7 @@ mod tests {
         let st = |id: &str, name: &str, ty: &str| StateInfo {
             id: id.into(),
             name: name.into(),
-            state_type: ty.into(),
+            state_type: crate::domain::status::StateType::parse(ty).unwrap(),
         };
         let team = TeamInfo {
             id: "team-uuid".into(),
@@ -368,18 +308,103 @@ mod tests {
     // ERR-54: issue encontrada exitosamente
     #[test]
     fn test_find_issue_success() {
-        let client = MockClient {
-            response: Ok(serde_json::json!({
-                "issues": {"nodes": [{
-                    "id": "uuid-123",
-                    "identifier": "PROD-587",
-                    "title": "Test issue",
-                    "state": {"name": "Backlog", "type": "backlog"},
-                    "team": {"key": "PROD"},
-                }]}
-            })),
+        let client = FakeLinear::new();
+        let key = client.add_issue("Test issue", None, 0.0);
+        let issue = find_issue_by_identifier(&client, &key).unwrap();
+        assert_eq!(issue["id"], client.uuid_of(&key).as_str());
+        assert_eq!(issue["identifier"], key.as_str());
+    }
+
+    // --- T07 / T08: truthful update output ---------------------------------
+
+    fn upd(fake: &FakeLinear, args: &[&str]) -> Result<String, String> {
+        use clap::Parser;
+        let mut argv = vec!["lql", "update"];
+        argv.extend_from_slice(args);
+        let opts = match crate::cli::Cli::try_parse_from(argv).unwrap().command {
+            crate::cli::Command::Update(u) => u,
+            _ => unreachable!(),
         };
-        let issue = find_issue_by_identifier(&client, "PROD-587").unwrap();
-        assert_eq!(issue["id"], "uuid-123");
+        update_output(fake, &crate::config::Config::default(), &opts)
+    }
+
+    // AX-18 (27-nov): title/description/project changes printed
+    // "✓ KC-223 Backlog → Backlog" seven times.
+    #[test]
+    fn test_update_title_only_reports_title() {
+        let fake = FakeLinear::new();
+        let k = fake.add_issue("old", None, 0.0);
+        let out = upd(&fake, &[&k, "--title", "new"]).unwrap();
+        assert_eq!(out, format!("✓ {k} updated: title"));
+    }
+
+    #[test]
+    fn test_update_reports_server_values() {
+        let fake = FakeLinear::new();
+        let k = fake.add_issue("old", None, 0.0);
+        let uuid = fake.uuid_of(&k);
+        fake.fault("issueUpdate", Fault::Respond(serde_json::json!({"issueUpdate": {"success": true, "issue": {
+            "id": uuid, "identifier": k, "title": "server title", "state": {"name": "Backlog", "type": "backlog"},
+            "labels": {"nodes": []}, "team": {"key": "XA"}, "priority": 0}}})));
+        let out = upd(&fake, &[&k, "--title", "asked", "--json"]).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["changed"][0]["after"], "server title", "{v}");
+    }
+
+    #[test]
+    fn test_update_same_value_is_noop() {
+        let fake = FakeLinear::new();
+        let k = fake.add_issue("same", None, 0.0);
+        let out = upd(&fake, &[&k, "--title", "same"]).unwrap();
+        assert!(out.contains("unchanged"), "{out}");
+    }
+
+    #[test]
+    fn test_update_state_reports_transition() {
+        let fake = FakeLinear::new();
+        let k = fake.add_issue("x", None, 0.0);
+        let out = upd(&fake, &[&k, "--state", "Done"]).unwrap();
+        assert_eq!(out, format!("✓ {k} updated: state Backlog → Done"));
+    }
+
+    #[test]
+    fn test_update_due_none_sends_null() {
+        let fake = FakeLinear::new();
+        let k = fake.add_issue("x", None, 0.0);
+        fake.state.borrow_mut().issues[0].due = Some("2027-01-15".into());
+        let out = upd(&fake, &[&k, "--due", "none"]).unwrap();
+        assert!(out.ends_with("due cleared"), "{out}");
+        assert_eq!(fake.state.borrow().issues[0].due, None);
+    }
+
+    #[test]
+    fn test_duplicate_state_error_is_actionable() {
+        let fake = FakeLinear::new();
+        let k = fake.add_issue("x", None, 0.0);
+        let err = upd(&fake, &[&k, "--state", "Duplicate"]).unwrap_err();
+        assert!(err.contains(&format!("lql relate {k} duplicate-of <CANONICAL>")), "{err}");
+    }
+
+    #[test]
+    fn test_update_without_changes_is_error() {
+        let fake = FakeLinear::new();
+        let k = fake.add_issue("x", None, 0.0);
+        assert!(upd(&fake, &[&k]).unwrap_err().contains("No changes specified"));
+        assert_eq!(fake.mutation_count(), 0);
+    }
+
+    // Review finding (improve #3): `--project P` for an issue already in P
+    // does not move it (unless a position is asked) and says where it is.
+    #[test]
+    fn test_update_project_already_there_is_not_moved() {
+        let fake = FakeLinear::new();
+        let p = fake.add_project("P");
+        let a = fake.add_issue("a", Some(&p), 0.0);
+        let b = fake.add_issue("b", Some(&p), 1.0);
+        let out = upd(&fake, &[&a, "--project", "P", "--title", "a2"]).unwrap();
+        assert_eq!(fake.order_of(&p), [a.clone(), b.clone()]);
+        assert!(out.contains("updated: title") && out.contains("position 1/2"), "{out}");
+        upd(&fake, &[&a, "--project", "P", "--last"]).unwrap();
+        assert_eq!(fake.order_of(&p), [b, a]);
     }
 }

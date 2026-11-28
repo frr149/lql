@@ -61,10 +61,190 @@ query ListIssues($filter: IssueFilter, $first: Int, $orderBy: PaginationOrderBy)
       createdAt
       dueDate
       url
+      sortOrder
     }
     pageInfo {
       hasNextPage
       endCursor
+    }
+  }
+}
+"#;
+
+/// Issues of one project, for its manual order (`sortOrder`, PRD D1).
+///
+/// Root-level `issues` filtered by project, never nested under `projects`:
+/// that nesting is what Linear rejected as "Query too complex" (28-nov, see
+/// `tests/fixtures/raw_cases/23-epic-order.json`). Paginated by the caller.
+pub const PROJECT_ORDER_QUERY: &str = r#"
+query ProjectOrder($projectId: ID!, $first: Int, $after: String) {
+  issues(filter: {project: {id: {eq: $projectId}}}, first: $first, after: $after) {
+    nodes {
+      id
+      identifier
+      title
+      priority
+      sortOrder
+      state {
+        name
+        type
+      }
+      labels {
+        nodes {
+          name
+        }
+      }
+      project {
+        id
+        name
+      }
+      team {
+        key
+      }
+      createdAt
+      updatedAt
+      dueDate
+      url
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+"#;
+
+/// Relations of every issue of one project (`epic view --relations`).
+///
+/// Root-level `issues` and every nested connection bounded (`first:`): the
+/// nested-under-`projects` form failed with "Query too complex" on 28-nov
+/// while this shape, measured on the same epic, succeeded. A truncated page
+/// (`hasNextPage`) is completed per issue with `ISSUE_RELATIONS_QUERY`.
+pub const EPIC_RELATIONS_QUERY: &str = r#"
+query EpicRelations($projectId: ID!, $first: Int, $after: String) {
+  issues(filter: {project: {id: {eq: $projectId}}}, first: $first, after: $after) {
+    nodes {
+      identifier
+      relations(first: 20) {
+        pageInfo {
+          hasNextPage
+        }
+        nodes {
+          type
+          relatedIssue {
+            identifier
+          }
+        }
+      }
+      inverseRelations(first: 20) {
+        pageInfo {
+          hasNextPage
+        }
+        nodes {
+          type
+          issue {
+            identifier
+          }
+        }
+      }
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+"#;
+
+/// Workspace project statuses (to set a project's status by type).
+pub const PROJECT_STATUSES_QUERY: &str = r#"
+query ProjectStatuses {
+  projectStatuses {
+    nodes {
+      id
+      name
+      type
+    }
+  }
+}
+"#;
+
+/// History of one issue (state, project, assignee, title, priority, due).
+/// Linear's history does not record `sortOrder` changes.
+pub const ISSUE_HISTORY_QUERY: &str = r#"
+query IssueHistory($filter: IssueFilter) {
+  issues(filter: $filter, first: 1) {
+    nodes {
+      identifier
+      state {
+        name
+      }
+      history(first: 100) {
+        pageInfo {
+          hasNextPage
+        }
+        nodes {
+          createdAt
+          actor {
+            name
+          }
+          fromState {
+            name
+          }
+          toState {
+            name
+          }
+          fromProject {
+            name
+          }
+          toProject {
+            name
+          }
+          fromAssignee {
+            name
+          }
+          toAssignee {
+            name
+          }
+          fromTitle
+          toTitle
+          fromPriority
+          toPriority
+          fromDueDate
+          toDueDate
+        }
+      }
+    }
+  }
+}
+"#;
+
+/// Step 1 of `lql attach`: ask Linear for a signed upload URL.
+pub const FILE_UPLOAD_MUTATION: &str = r#"
+mutation FileUpload($contentType: String!, $filename: String!, $size: Int!) {
+  fileUpload(contentType: $contentType, filename: $filename, size: $size) {
+    success
+    uploadFile {
+      uploadUrl
+      assetUrl
+      headers {
+        key
+        value
+      }
+    }
+  }
+}
+"#;
+
+/// Step 3 of `lql attach`: link the uploaded asset to the issue.
+pub const ATTACHMENT_CREATE_MUTATION: &str = r#"
+mutation AttachmentCreate($input: AttachmentCreateInput!) {
+  attachmentCreate(input: $input) {
+    success
+    attachment {
+      id
+      title
+      url
     }
   }
 }
@@ -80,6 +260,11 @@ mutation CreateIssue($input: IssueCreateInput!) {
       identifier
       title
       url
+      sortOrder
+      project {
+        id
+        name
+      }
       state {
         name
         type
@@ -103,6 +288,10 @@ mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) {
       id
       identifier
       title
+      description
+      priority
+      dueDate
+      sortOrder
       state {
         name
         type
@@ -111,6 +300,13 @@ mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) {
         nodes {
           name
         }
+      }
+      project {
+        id
+        name
+      }
+      team {
+        key
       }
     }
   }
@@ -138,6 +334,7 @@ query IssueByIdentifier($filter: IssueFilter) {
         }
       }
       project {
+        id
         name
       }
       team {
@@ -149,12 +346,20 @@ query IssueByIdentifier($filter: IssueFilter) {
       updatedAt
       dueDate
       url
-      relations {
+      relations(first: 50) {
         nodes {
           type
           relatedIssue {
             identifier
             title
+          }
+        }
+      }
+      inverseRelations(first: 50) {
+        nodes {
+          type
+          issue {
+            identifier
           }
         }
       }
@@ -485,6 +690,9 @@ mutation UpdateProject($id: String!, $input: ProjectUpdateInput!) {
       id
       slugId
       name
+      status {
+        type
+      }
       description
       content
       url

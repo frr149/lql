@@ -12,6 +12,12 @@ use std::path::{Path, PathBuf};
 /// Every `#[ignore]`d test MUST appear here with a reason. A live smoke test may
 /// stay ignored ONLY because a CI-runnable equivalent exists — name it.
 const IGNORE_ALLOWLIST: &[(&str, &str)] = &[
+    // Contract test (PRD T00b): writes to a throw-away project; CI-runnable
+    // equivalent is FakeLinear's documented behaviour + its own tests.
+    (
+        "contract_linear_sort_order_on_create",
+        "live Linear API, writes to a test project; fake behaviour guarded by fake_linear tests",
+    ),
     // The 14 integration tests hit the real Linear API (need LINEAR_API_KEY +
     // network), so they are live smoke tests, not merge-loop guards.
     (
@@ -183,4 +189,158 @@ fn meta_guard_detects_unallowlisted_ignore() {
     );
     // And it must respect the allowlist.
     assert!(unallowlisted_ignores(synthetic, &["sneaky_disabled_guard"]).is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// P21 Highlander guards (PRD T00b): one Linear double, one identifier parser.
+// ---------------------------------------------------------------------------
+
+/// Rust sources of the crate (src, tests, tools), excluding this file.
+fn crate_sources() -> Vec<(String, String)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut out = Vec::new();
+    for dir in ["src", "tests", "tools"] {
+        collect_crate_rs(&root.join(dir), &mut out);
+    }
+    out.into_iter()
+        .filter(|(p, _)| !p.ends_with("tests/meta_tests.rs"))
+        .collect()
+}
+
+fn collect_crate_rs(dir: &Path, out: &mut Vec<(String, String)>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            collect_crate_rs(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            let text = fs::read_to_string(&p).unwrap();
+            out.push((p.to_string_lossy().to_string(), text));
+        }
+    }
+}
+
+/// `(file, type)` for every `impl … GraphQLClient for <Type>`.
+fn graphql_client_impls(sources: &[(String, String)]) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for (path, text) in sources {
+        for line in text.lines() {
+            let l = line.trim();
+            if l.starts_with("impl") && l.contains("GraphQLClient for ") {
+                let ty = l
+                    .split("GraphQLClient for ")
+                    .nth(1)
+                    .unwrap()
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .next()
+                    .unwrap()
+                    .to_string();
+                found.push((path.clone(), ty));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn test_single_linear_double() {
+    let impls = graphql_client_impls(&crate_sources());
+    let extra: Vec<&(String, String)> = impls
+        .iter()
+        .filter(|(_, ty)| ty != "Client" && ty != "FakeLinear")
+        .collect();
+    assert!(
+        extra.is_empty(),
+        "Only `Client` (real) and `FakeLinear` (src/fake_linear.rs) may implement GraphQLClient. \
+         Use FakeLinear instead of a new mock (P21 Highlander): {extra:?}"
+    );
+    assert_eq!(
+        impls.iter().filter(|(_, t)| t == "FakeLinear").count(),
+        1,
+        "exactly one FakeLinear: {impls:?}"
+    );
+}
+
+/// Identifier parsers that must exist exactly once, in src/domain/ids.rs.
+const ID_PARSERS: &[&str] = &[
+    "fn looks_like_uuid",
+    "fn looks_like_issue_id",
+    "fn looks_like_issue_key",
+    "fn parse_identifier",
+    "fn normalize_epic_ref",
+];
+
+#[test]
+fn test_single_uuid_parser() {
+    let mut offenders = Vec::new();
+    for (path, text) in crate_sources() {
+        if path.ends_with("src/domain/ids.rs") {
+            continue;
+        }
+        for needle in ID_PARSERS {
+            if text.contains(needle) {
+                offenders.push(format!("{path}: {needle}"));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "Identifier parsing lives only in src/domain/ids.rs (IssueKey, looks_like_uuid). \
+         Reuse it instead of a copy (P21 Highlander): {offenders:?}"
+    );
+}
+
+/// Positive control (P06): the scanner must see a mock written in a source.
+#[test]
+fn test_highlander_scanner_detects_a_mock() {
+    let fake = vec![(
+        "src/x.rs".to_string(),
+        "    impl GraphQLClient for MockClient {".to_string(),
+    )];
+    assert_eq!(
+        graphql_client_impls(&fake),
+        vec![("src/x.rs".to_string(), "MockClient".to_string())]
+    );
+}
+
+/// `cargo test` without `--ignored` opens no network connection: no test code
+/// builds the real `Client` (or reqwest directly), and every test in
+/// `integration_tests.rs` (the live smoke suite) is `#[ignore]`d.
+#[test]
+fn test_default_test_run_opens_no_network() {
+    let mut offenders = Vec::new();
+    for (path, text) in crate_sources() {
+        let test_code = if path.contains("/src/") {
+            match text.find("#[cfg(test)]") {
+                Some(i) => &text[i..],
+                None => continue,
+            }
+        } else if path.ends_with("tests/integration_tests.rs")
+            || path.ends_with("tests/contract_tests.rs")
+            || path.contains("/tools/")
+        {
+            continue;
+        } else {
+            &text[..]
+        };
+        let code: Vec<&str> = test_code
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect();
+        for needle in ["Client::new(", "reqwest::"] {
+            if code.iter().any(|l| l.contains(needle)) {
+                offenders.push(format!("{path}: {needle}"));
+            }
+        }
+    }
+    assert!(offenders.is_empty(), "test code must use FakeLinear, never the network: {offenders:?}");
+
+    for live_file in ["tests/integration_tests.rs", "tests/contract_tests.rs"] {
+        let live = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(live_file)).unwrap();
+        let attr = |a: &str| live.lines().filter(|l| l.trim_start().starts_with(a)).count();
+        let (tests, ignored) = (attr("#[test]"), attr("#[ignore"));
+        assert_eq!(tests, ignored, "every live test in {live_file} must be #[ignore]d");
+    }
 }

@@ -1,0 +1,26 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "629773821e50d5f30ed8d04df4ee64d89b27f127810e07e67e8c3e1093793805"
+  },
+  "payload": {
+    "case": 20,
+    "date": "2026-11-27",
+    "needs": [
+      "clear_due"
+    ],
+    "queries": [
+      "mutation { issueUpdate(id: \"literal-3\", input: { dueDate: null }) { success issue { identifier dueDate } } }"
+    ],
+    "response": {
+      "issueUpdate": {
+        "success": true,
+        "issue": {
+          "identifier": "XA-3",
+          "dueDate": null
+        }
+      }
+    },
+    "error": null
+  }
+}

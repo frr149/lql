@@ -149,13 +149,10 @@ pub fn format_created(issue: &Value) -> String {
     format!("✓ {id} created [{state_name}]{label_str} \u{2014} {title}\n  {url}")
 }
 
-/// Formato update: ✓ ID OldState → NewState
-pub fn format_updated(id: &str, old_state: &str, new_state: &str) -> String {
-    format!("✓ {id} {old_state} → {new_state}")
-}
 
 /// Formato view: detalle completo
-pub fn format_view(issue: &Value) -> String {
+/// `edges` are the issue's relations, already parsed (and validated) by the caller.
+pub fn format_view(issue: &Value, edges: &[crate::domain::relations::Edge]) -> String {
     let id = issue
         .get("identifier")
         .and_then(|v| v.as_str())
@@ -232,27 +229,19 @@ pub fn format_view(issue: &Value) -> String {
         lines.push("  \u{2500}\u{2500}\u{2500}\u{2500}\u{2500}".to_string());
     }
 
-    // Relaciones
-    let relations = issue
-        .get("relations")
-        .and_then(|r| r.get("nodes"))
-        .and_then(|n| n.as_array());
-    if let Some(rels) = relations
-        && !rels.is_empty()
+    // Relations, both directions, grouped by meaning (M6).
     {
-        let rel_strs: Vec<String> = rels
-            .iter()
-            .filter_map(|r| {
-                let rel_type = r.get("type")?.as_str()?;
-                let related_id = r
-                    .get("relatedIssue")
-                    .and_then(|i| i.get("identifier"))
-                    .and_then(|i| i.as_str())
-                    .unwrap_or("?");
-                Some(format!("{rel_type} {related_id}"))
-            })
-            .collect();
-        lines.push(format!("  Relations: {}", rel_strs.join(", ")));
+        let groups = crate::domain::relations::grouped(edges);
+        if !groups.is_empty() {
+            let parts: Vec<String> = groups
+                .iter()
+                .map(|(m, keys)| {
+                    let ks: Vec<String> = keys.iter().map(ToString::to_string).collect();
+                    format!("{}: {}", m.label(), ks.join(", "))
+                })
+                .collect();
+            lines.push(format!("  {}", parts.join(" | ")));
+        }
     }
 
     // Comments count
@@ -555,7 +544,7 @@ pub fn format_epics_footer(epics: &[Value], limit: u32) -> String {
     format!("── {count} epics{breakdown}")
 }
 
-pub fn format_epic_view(epic: &Value) -> String {
+pub fn format_epic_view(epic: &Value, show_body: bool) -> String {
     let id = epic.get("slugId").and_then(|v| v.as_str()).unwrap_or("???");
     let title = epic
         .get("name")
@@ -605,11 +594,15 @@ pub fn format_epic_view(epic: &Value) -> String {
                 .filter(|s| !s.is_empty())
         });
     if let Some(body) = body {
-        lines.push("  ─────".to_string());
-        for line in body.lines() {
-            lines.push(format!("  {line}"));
+        if show_body {
+            lines.push("  ─────".to_string());
+            for line in body.lines() {
+                lines.push(format!("  {line}"));
+            }
+            lines.push("  ─────".to_string());
+        } else {
+            lines.push(format!("  body: {} lines (use --body)", body.lines().count()));
         }
-        lines.push("  ─────".to_string());
     }
 
     if !projects.is_empty() {
@@ -652,23 +645,48 @@ pub fn format_epic_view(epic: &Value) -> String {
                 format!(" [{}]", teams.join(","))
             };
             let slug_str = slug.map(|s| format!(" {s}")).unwrap_or_default();
+            // One line per project (id, slug, name, teams, url) so the issue
+            // list starts right after the header.
+            let url_str = url.map(|u| format!(" {u}")).unwrap_or_default();
             lines.push(format!(
-                "  Project: {project_id}{slug_str} \"{name}\"{team_str}"
+                "  Project: {project_id}{slug_str} \"{name}\"{team_str}{url_str}"
             ));
-            if let Some(url) = url {
-                lines.push(format!("    {url}"));
-            }
         }
     }
 
     let issues = extract_epic_issues(epic);
     if !issues.is_empty() {
-        let refs: Vec<&Value> = issues.iter().collect();
-        lines.push(format_issues_toon(&refs));
-        lines.push(format_footer(&issues, None, 250));
+        lines.push(format_ranked_issues_toon(&issues));
+        lines.push(format_footer(&issues, None, u32::MAX));
     }
 
     lines.join("\n")
+}
+
+/// TOON rows with a leading `#` column: the position in the manual order.
+pub fn format_ranked_issues_toon(issues: &[Value]) -> String {
+    let rows: Vec<Value> = issues
+        .iter()
+        .enumerate()
+        .map(|(i, issue)| {
+            let mut row = serde_json::Map::new();
+            row.insert("#".into(), serde_json::json!(issue.get("position").and_then(Value::as_u64).unwrap_or(i as u64 + 1)));
+            if let Value::Object(rest) = format_issue_toon_obj(issue) {
+                row.extend(rest);
+            }
+            for col in ["blocked_by", "blocks"] {
+                if let Some(keys) = issue.get(col).and_then(Value::as_array) {
+                    let joined: Vec<&str> = keys.iter().filter_map(Value::as_str).collect();
+                    row.insert(col.into(), Value::String(joined.join(";")));
+                }
+            }
+            Value::Object(row)
+        })
+        .collect();
+    match toon_format::encode_default(&rows) {
+        Ok(toon) => toon,
+        Err(e) => format!("Error encoding TOON: {e}"),
+    }
 }
 
 // --- Helpers ---
@@ -902,11 +920,6 @@ mod tests {
     }
 
     // ERR-58: update output
-    #[test]
-    fn test_format_updated() {
-        let output = format_updated("TEST-101", "Backlog", "Done");
-        assert_eq!(output, "✓ TEST-101 Backlog → Done");
-    }
 
     #[test]
     fn test_format_comments_with_body() {
@@ -1105,7 +1118,7 @@ mod toon_tests {
     #[test]
     fn test_view_shows_completed_date() {
         let issue = sample_view_issue_done();
-        let output = format_view(&issue);
+        let output = format_view(&issue, &crate::domain::relations::edges_from_node(&issue).unwrap());
         assert!(output.contains("Completed: 2026-05-01"));
         assert!(output.contains("Started: 2026-04-21"));
         assert!(output.contains("Updated: 2026-05-01"));
@@ -1115,7 +1128,7 @@ mod toon_tests {
     #[test]
     fn test_view_backlog_omits_completed() {
         let issue = sample_view_issue_backlog();
-        let output = format_view(&issue);
+        let output = format_view(&issue, &crate::domain::relations::edges_from_node(&issue).unwrap());
         assert!(!output.contains("Completed:"));
         assert!(!output.contains("Started:"));
         assert!(output.contains("Created: 2026-05-01"));
@@ -1125,7 +1138,7 @@ mod toon_tests {
     #[test]
     fn test_view_created_is_yyyy_mm_dd() {
         let issue = sample_view_issue_done();
-        let output = format_view(&issue);
+        let output = format_view(&issue, &crate::domain::relations::edges_from_node(&issue).unwrap());
         assert!(output.contains("Created: 2026-04-20"));
         assert!(!output.contains("Created: today"));
         assert!(!output.contains("Created: 16d"));

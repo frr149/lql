@@ -7,12 +7,23 @@ use std::io::{IsTerminal, Read};
 pub fn run(config: &Config, opts: &CreateOpts) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| format!("Could not get cwd: {e}"))?;
     let client = Client::new(&config.auth)?;
-    let meta = LinearMeta::fetch(&client)?;
+    println!("{}", create_output(&client, config, opts, &cwd)?);
+    Ok(())
+}
+
+/// The whole `create`, without I/O on stdout.
+pub(crate) fn create_output(
+    client: &dyn GraphQLClient,
+    config: &Config,
+    opts: &CreateOpts,
+    cwd: &std::path::Path,
+) -> Result<String, String> {
+    let meta = LinearMeta::fetch(client)?;
 
     // Resolver team/project/label
     let title = opts.resolved_title()?;
     let (team_key, ctx_project, ctx_label, team_source) =
-        config.resolve_team(opts.team.as_deref(), &cwd)?;
+        config.resolve_team(opts.team.as_deref(), cwd)?;
     if team_source == crate::config::TeamSource::Default {
         crate::print_warning(
             &crate::config::team_fallback_warning(&team_key),
@@ -47,10 +58,22 @@ pub fn run(config: &Config, opts: &CreateOpts) -> Result<(), String> {
 
     // Proyecto: explicit > context-map
     let project_name = opts.project.as_deref().or(ctx_project.as_deref());
+    let mut project_ref = None;
     if let Some(name) = project_name {
         let project = meta.find_project(team, name)?;
         input["projectId"] = serde_json::json!(project.id);
+        project_ref = Some(crate::domain::ids::ProjectRef {
+            id: crate::domain::ids::ProjectId::from_linear(project.id.clone()),
+            name: project.name.clone(),
+        });
     }
+    // Position (D2): resolved once here; a position without a project is an
+    // error before any request.
+    let explicit_target = opts.position.target();
+    if project_ref.is_none() && explicit_target.is_some() {
+        return Err("--first/--last/--after/--before need a project (--project, a context-map project, or lql epic add)".into());
+    }
+    let target = explicit_target.unwrap_or(crate::order::Target::Last);
 
     // Labels: explicit > context-map
     let label_names: Vec<String> = if let Some(ref labels) = opts.label {
@@ -78,25 +101,48 @@ pub fn run(config: &Config, opts: &CreateOpts) -> Result<(), String> {
 
     // Detección de duplicados
     if !opts.force {
-        check_duplicates(&client, title)?;
+        check_duplicates(client, title)?;
     }
 
-    // Crear
-    let variables = serde_json::json!({"input": input});
-    let data = client.query(crate::queries::CREATE_MUTATION, variables)?;
+    // Crear (con posición confirmada si hay proyecto)
+    let (issue, placement) = match &project_ref {
+        Some(project) => {
+            let (node, report) = crate::order::create_at(client, project, input, &target)?;
+            (node, crate::order::Placement::Placed(report))
+        }
+        None => {
+            let data = client.query(crate::queries::CREATE_MUTATION, serde_json::json!({"input": input}))?;
+            let node = data
+                .get("issueCreate")
+                .and_then(|c| c.get("issue"))
+                .filter(|n| !n.is_null())
+                .cloned()
+                .ok_or("Could not parse created issue from response")?;
+            (node, crate::order::Placement::NoProject)
+        }
+    };
 
-    let issue = data
-        .get("issueCreate")
-        .and_then(|c| c.get("issue"))
-        .ok_or("Could not parse created issue from response")?;
+    Ok(format_created_with(&issue, &placement, opts.json))
+}
 
-    if opts.json {
-        println!("{}", format::format_issue_json(issue));
+/// Success output; with a project, always the confirmed position (M5).
+pub(crate) fn format_created_with(issue: &serde_json::Value, placement: &crate::order::Placement, json: bool) -> String {
+    use crate::order::Placement;
+    if json {
+        let mut v: serde_json::Value =
+            serde_json::from_str(&format::format_issue_json(issue)).unwrap_or_default();
+        if let Placement::Placed(report) = placement
+            && let (Some(obj), serde_json::Value::Object(pos)) = (v.as_object_mut(), report.to_json())
+        {
+            obj.extend(pos);
+        }
+        v.to_string()
     } else {
-        println!("{}", format::format_created(issue));
+        match placement {
+            Placement::NoProject => format::format_created(issue),
+            Placement::Placed(report) => format!("{}\n  {}", format::format_created(issue), report.line()),
+        }
     }
-
-    Ok(())
 }
 
 fn get_description(opts: &CreateOpts) -> Result<Option<String>, String> {
@@ -114,6 +160,31 @@ pub fn reject_conflicting_description_sources(
         return Err("--description and --description-file are mutually exclusive".to_string());
     }
     Ok(())
+}
+
+/// Body for an UPDATE: only what was asked for. stdin is read only with an
+/// explicit `--description-file -`; never implicitly, because a piped stdin
+/// would silently replace the body (and blocks forever on an open pipe).
+pub fn explicit_body_from_args(
+    description: Option<&String>,
+    description_file: Option<&String>,
+) -> Result<Option<String>, String> {
+    if let Some(desc) = description {
+        return Ok(Some(desc.clone()));
+    }
+    match description_file.map(String::as_str) {
+        Some("-") => {
+            let mut buf = String::new();
+            std::io::stdin()
+                .read_to_string(&mut buf)
+                .map_err(|e| format!("Could not read from stdin: {e}"))?;
+            Ok(Some(buf))
+        }
+        Some(path) => std::fs::read_to_string(path)
+            .map(Some)
+            .map_err(|e| format!("Could not read description file {path}: {e}")),
+        None => Ok(None),
+    }
 }
 
 pub fn get_description_from_args(
@@ -261,7 +332,7 @@ fn parse_due_date(input: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::GraphQLClient;
+    use crate::fake_linear::{Fault, FakeLinear};
 
     #[test]
     fn test_parse_due_date_iso() {
@@ -421,32 +492,19 @@ mod tests {
 
     // --- ERR-72/73: Duplicate detection con mock ---
 
-    struct MockClient {
-        response: Result<serde_json::Value, String>,
-    }
-
-    impl GraphQLClient for MockClient {
-        fn query(
-            &self,
-            _query: &str,
-            _variables: serde_json::Value,
-        ) -> Result<serde_json::Value, String> {
-            self.response.clone()
+    fn fake_with(title: &str, done: bool) -> FakeLinear {
+        let fake = FakeLinear::new();
+        fake.add_issue(title, None, 0.0);
+        if done {
+            fake.state.borrow_mut().issues[0].state = "state-XA-done".into();
         }
+        fake
     }
 
     // ERR-72: duplicados encontrados genera warning (no error)
     #[test]
     fn test_check_duplicates_found() {
-        let client = MockClient {
-            response: Ok(serde_json::json!({
-                "searchIssues": {"nodes": [{
-                    "identifier": "PROD-100",
-                    "title": "OAuth token refresh",
-                    "state": {"type": "unstarted"}
-                }]}
-            })),
-        };
+        let client = fake_with("OAuth token refresh", false);
         // check_duplicates siempre devuelve Ok — solo emite warning a stderr
         let result = check_duplicates(&client, "OAuth token refresh");
         assert!(result.is_ok());
@@ -455,35 +513,221 @@ mod tests {
     // ERR-72b: duplicados completados no generan warning
     #[test]
     fn test_check_duplicates_completed_ignored() {
-        let client = MockClient {
-            response: Ok(serde_json::json!({
-                "searchIssues": {"nodes": [{
-                    "identifier": "PROD-100",
-                    "title": "OAuth token refresh",
-                    "state": {"type": "completed"}
-                }]}
-            })),
-        };
+        let client = fake_with("OAuth token refresh", true);
         assert!(check_duplicates(&client, "OAuth token refresh").is_ok());
     }
 
     // ERR-73: si la búsqueda falla, no bloquea la creación
     #[test]
     fn test_check_duplicates_search_error_does_not_block() {
-        let client = MockClient {
-            response: Err("Connection error".to_string()),
-        };
+        let client = FakeLinear::new();
+        client.fault("searchIssues", Fault::Error("Connection error".to_string()));
         assert!(check_duplicates(&client, "Some title").is_ok());
     }
 
     // Sin duplicados
     #[test]
     fn test_check_duplicates_none_found() {
-        let client = MockClient {
-            response: Ok(serde_json::json!({
-                "searchIssues": {"nodes": []}
-            })),
-        };
+        let client = FakeLinear::new();
         assert!(check_duplicates(&client, "Unique title").is_ok());
+    }
+
+    // --- T05: position on create / epic add / update --project -----------
+
+    use crate::cli::{Cli, Command};
+    use clap::Parser;
+
+    fn create_opts(args: &[&str]) -> CreateOpts {
+        let mut argv = vec!["lql", "create", "-d", "desc", "--force", "--team", "XA"];
+        argv.extend_from_slice(args);
+        match Cli::try_parse_from(argv).unwrap().command {
+            Command::Create(c) => c,
+            _ => unreachable!(),
+        }
+    }
+
+    /// The 28-nov epic (17 issues, real sortOrders, anonymized).
+    fn epic_like_28nov() -> (FakeLinear, String, Vec<String>) {
+        let f = crate::fixtures::Fixture::<crate::fixtures::Anonymized>::load("epic_order_28nov.json");
+        let fake = FakeLinear::new();
+        let (_, p) = fake.add_epic("P");
+        let keys = f.json()["response"]["issues"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| fake.add_issue("x", Some(&p), n["sortOrder"].as_f64().unwrap()))
+            .collect();
+        (fake, p, keys)
+    }
+
+    fn run_create(fake: &FakeLinear, args: &[&str]) -> Result<String, String> {
+        create_output(fake, &Config::default(), &create_opts(args), std::path::Path::new("/"))
+    }
+
+    fn created_key(out: &str) -> String {
+        out.split_whitespace().nth(1).unwrap().to_string()
+    }
+
+    // AX-16 (27-nov): eight issues created with --project went to the top
+    // while the agent reported "at the end". Without flags, the end; and the
+    // output says where, read back.
+    #[test]
+    fn test_create_with_project_defaults_to_last() {
+        let (fake, p, keys) = epic_like_28nov();
+        let out = run_create(&fake, &["X", "--project", "P"]).unwrap();
+        let key = created_key(&out);
+        assert_eq!(fake.order_of(&p).last(), Some(&key));
+        let last_before = fake.order_of(&p)[16].clone();
+        assert!(out.contains(&format!("project \"P\": position 18/18 (last; after {last_before})")), "{out}");
+        assert_eq!(keys.len(), 17);
+    }
+
+    #[test]
+    fn test_create_first_flag() {
+        let (fake, p, _) = epic_like_28nov();
+        let out = run_create(&fake, &["X", "--project", "P", "--first"]).unwrap();
+        assert_eq!(fake.order_of(&p)[0], created_key(&out));
+        assert!(out.contains("position 1/18 (first;"), "{out}");
+    }
+
+    #[test]
+    fn test_create_after_anchor() {
+        let (fake, p, _) = epic_like_28nov();
+        let anchor = fake.order_of(&p)[9].clone();
+        let out = run_create(&fake, &["X", "--project", "P", "--after", &anchor]).unwrap();
+        assert_eq!(fake.order_of(&p)[10], created_key(&out));
+        assert!(out.contains(&format!("position 11/18 (after {anchor};")), "{out}");
+    }
+
+    #[test]
+    fn test_create_corrects_ignored_sort_order() {
+        let (fake, p, _) = epic_like_28nov();
+        fake.adverse(|a| a.ignore_create_sort_order = true);
+        let out = run_create(&fake, &["X", "--project", "P"]).unwrap();
+        assert_eq!(fake.order_of(&p).last(), Some(&created_key(&out)));
+        assert!(out.contains("position 18/18"), "{out}");
+        assert!(fake.calls().iter().filter(|c| *c == "issueUpdate").count() == 1, "one corrective move");
+    }
+
+    #[test]
+    fn test_create_reports_server_position_not_plan() {
+        let (fake, p, _) = epic_like_28nov();
+        // Linear ignores the create's sortOrder and shifts the correction far up.
+        fake.adverse(|a| {
+            a.ignore_create_sort_order = true;
+            a.store_sort_order_offset = Some(-1.0e9);
+        });
+        let out = run_create(&fake, &["X", "--project", "P"]).unwrap();
+        assert_eq!(fake.order_of(&p)[0], created_key(&out));
+        assert!(out.contains("position 1/18"), "the output is the re-read, not the plan: {out}");
+    }
+
+    #[test]
+    fn test_create_reread_failure_says_it_was_created() {
+        let (fake, _, _) = epic_like_28nov();
+        // The planning read works; the re-read after issueCreate fails.
+        fake.adverse(|a| a.fail_root_after = Some(("projectOrder".into(), 1)));
+        let err = run_create(&fake, &["X", "--project", "P"]).unwrap_err();
+        assert!(err.starts_with("created XA-18, but its position could not be confirmed"), "{err}");
+        assert!(err.contains("Do not create it again"), "{err}");
+    }
+
+    #[test]
+    fn test_position_flags_without_project_error() {
+        let fake = FakeLinear::new();
+        let err = run_create(&fake, &["X", "--first"]).unwrap_err();
+        assert!(err.contains("need a project"), "{err}");
+        assert_eq!(fake.mutation_count(), 0);
+    }
+
+    #[test]
+    fn test_create_json_has_position() {
+        let (fake, _, _) = epic_like_28nov();
+        let out = run_create(&fake, &["X", "--project", "P", "--json"]).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!((v["position"].as_u64(), v["position_of"].as_u64()), (Some(18), Some(18)));
+        assert!(v["after"].is_string() && v["before"].is_null() && v["sort_order"].is_number(), "{v}");
+    }
+
+    #[test]
+    fn test_update_project_places_last_not_stale_sort_order() {
+        // The 27-nov case: an issue with an old sortOrder (-75503) moved in
+        // with update --project kept it and landed at the bottom by accident;
+        // one with a very negative one would land at the top.
+        let (fake, p, _) = epic_like_28nov();
+        let stale = fake.add_issue("old", None, -9.9e9);
+        let opts = match Cli::try_parse_from(["lql", "update", &stale, "--project", "P"]).unwrap().command {
+            Command::Update(u) => u,
+            _ => unreachable!(),
+        };
+        let out = crate::commands::update::update_output(&fake, &Config::default(), &opts).unwrap();
+        assert_eq!(fake.order_of(&p).last(), Some(&stale));
+        assert!(out.contains("position 18/18 (last;"), "{out}");
+    }
+
+    #[test]
+    fn test_epic_add_block_contiguous_in_argument_order() {
+        let fake = FakeLinear::new();
+        let (epic, p) = fake.add_epic("E");
+        let x = fake.add_issue("x", Some(&p), 0.0);
+        let a = fake.add_issue("a", None, 5.0e9);
+        let b = fake.add_issue("b", None, -5.0e9);
+        let opts = match Cli::try_parse_from(["lql", "epic", "add", &epic, &b, &a]).unwrap().command {
+            Command::Epic(e) => match e.action {
+                crate::cli::EpicAction::Add(o) => o,
+                _ => unreachable!(),
+            },
+            _ => unreachable!(),
+        };
+        let out = crate::commands::epic::add_output(&fake, &opts).unwrap();
+        assert_eq!(fake.order_of(&p), [x, b.clone(), a.clone()]);
+        assert!(out.contains(&format!("{a}: project \"E\": position 3/3 (last; after {b})")), "{out}");
+    }
+
+    // Review finding (improve #1): `epic add` of an issue already in the epic
+    // must not move it (the query lacked project.id, so it never matched).
+    #[test]
+    fn test_epic_add_already_assigned_is_not_moved() {
+        let fake = FakeLinear::new();
+        let (epic, p) = fake.add_epic("E");
+        let a = fake.add_issue("a", Some(&p), 0.0);
+        let b = fake.add_issue("b", Some(&p), 1.0);
+        let opts = match Cli::try_parse_from(["lql", "epic", "add", &epic, &a]).unwrap().command {
+            Command::Epic(e) => match e.action {
+                crate::cli::EpicAction::Add(o) => o,
+                _ => unreachable!(),
+            },
+            _ => unreachable!(),
+        };
+        let out = crate::commands::epic::add_output(&fake, &opts).unwrap();
+        assert_eq!(fake.order_of(&p), [a.clone(), b]);
+        assert!(out.contains(&format!("Already assigned: {a}")) && out.contains("assigned 0 issues"), "{out}");
+        assert_eq!(fake.mutation_count(), 0);
+    }
+
+    use proptest::prelude::*;
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(16))]
+        #[test]
+        fn prop_append_monotonic(n in 1usize..6) {
+            let fake = FakeLinear::new();
+            let (_, p) = fake.add_epic("P");
+            fake.add_issue("seed", Some(&p), 0.0);
+            let mut created = Vec::new();
+            for _ in 0..n {
+                created.push(created_key(&run_create(&fake, &["X", "--project", "P"]).unwrap()));
+            }
+            prop_assert_eq!(&fake.order_of(&p)[1..], &created[..]);
+        }
+    }
+
+    // An update without --description/--description-file never touches the
+    // body, whatever stdin holds (it used to block on an open pipe and would
+    // have replaced the body with piped input).
+    #[test]
+    fn test_update_body_is_never_read_implicitly() {
+        assert_eq!(explicit_body_from_args(None, None), Ok(None));
+        let d = "x".to_string();
+        assert_eq!(explicit_body_from_args(Some(&d), None), Ok(Some("x".into())));
     }
 }

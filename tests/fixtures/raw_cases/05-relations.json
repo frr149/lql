@@ -1,0 +1,19 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "3c270b1d69804e1191102f39a4cb636a7f5b68d33b8a9bef8412a2a66d996f79"
+  },
+  "payload": {
+    "case": 5,
+    "date": "2026-11-16",
+    "needs": [
+      "relations",
+      "history"
+    ],
+    "queries": [
+      "query { issue(id: \"XB-21\") { id url canceledAt createdAt updatedAt relations { nodes { type relatedIssue { identifier title state { name } } } } inverseRelations { nodes { type issue { identifier title state { name } } } } history(first: 30) { nodes { createdAt actor { name } fromState { name } toState { name } fromProject { name } toProject { name } } } } }"
+    ],
+    "response": null,
+    "error": null
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "ec2629c00cdc46fd4d5d2c1032d5cd3957fe86c25324b6f0b662de779de54dc8"
+  },
+  "payload": {
+    "case": 6,
+    "date": "2026-11-16",
+    "needs": [
+      "canceled_filter"
+    ],
+    "queries": [
+      "query { issues(first: 100, filter: { canceledAt: { gte: \"2026-09-29T19:00:00Z\", lte: \"2026-09-29T20:30:00Z\" } }) { nodes { identifier title canceledAt } } }"
+    ],
+    "response": null,
+    "error": null
+  }
+}

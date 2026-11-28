@@ -1,0 +1,22 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "2065f975c12b997575cdc7a37db8b271cb2d5722ed5cd28b595863ba50209618"
+  },
+  "payload": {
+    "case": 9,
+    "date": "2026-11-16",
+    "needs": [
+      "field_lookup"
+    ],
+    "queries": [
+      "{ issue(id: \"XB-22\") { url } }"
+    ],
+    "response": {
+      "issue": {
+        "url": "https://linear.example/x/1"
+      }
+    },
+    "error": null
+  }
+}

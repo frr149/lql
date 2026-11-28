@@ -1,0 +1,24 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "cee8d0cd77c5141686073c9e6dfde346c962a19225cc24da96e89e32da89bff2"
+  },
+  "payload": {
+    "case": 21,
+    "date": "2026-11-27",
+    "needs": [
+      "duplicate_relation",
+      "field_lookup"
+    ],
+    "queries": [
+      "query { a: issue(id: \"XA-23\") { id } b: issue(id: \"XA-3\") { id } }",
+      "mutation { issueRelationCreate(input: { issueId: \"literal-12\", relatedIssueId: \"literal-13\", type: duplicate }) { success } }"
+    ],
+    "response": {
+      "issueRelationCreate": {
+        "success": true
+      }
+    },
+    "error": null
+  }
+}

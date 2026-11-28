@@ -1,4 +1,6 @@
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
+use crate::domain::ids::IssueKey;
+use crate::order::Target;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static MACHINE_MODE: AtomicBool = AtomicBool::new(false);
@@ -47,6 +49,42 @@ pub enum Command {
     Project(ProjectOpts),
     /// Execute a raw GraphQL query
     Raw(RawOpts),
+    /// List a team's workflow states and their type
+    States(StatesOpts),
+    /// Upload a file and attach it to an issue
+    Attach(AttachOpts),
+    /// Show an issue's change history (state, project, title, due)
+    History(HistoryOpts),
+}
+
+#[derive(Parser, Debug)]
+pub struct StatesOpts {
+    /// Team (overrides auto-detect)
+    #[arg(long)]
+    pub team: Option<String>,
+    /// Output as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Parser, Debug)]
+pub struct AttachOpts {
+    /// Issue ID (e.g. PROD-587)
+    pub issue_id: IssueKey,
+    /// File to upload
+    pub file: String,
+    /// Attachment title (default: the file name)
+    #[arg(long)]
+    pub title: Option<String>,
+}
+
+#[derive(Parser, Debug)]
+pub struct HistoryOpts {
+    /// Issue ID (e.g. PROD-587)
+    pub issue_id: IssueKey,
+    /// Output as JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Parser, Debug)]
@@ -79,9 +117,9 @@ pub struct ListOpts {
     #[arg(long)]
     pub all_teams: bool,
 
-    /// Sort by field (default: priority)
-    #[arg(long, default_value = "priority")]
-    pub sort: String,
+    /// Sort order (default: [defaults] sort, else priority)
+    #[arg(long, value_enum, ignore_case = true)]
+    pub sort: Option<crate::domain::sort::SortKey>,
 
     /// Max results
     #[arg(long)]
@@ -98,6 +136,10 @@ pub struct ListOpts {
     /// Filter by priority (accepts names: urgent, high, medium, low)
     #[arg(long)]
     pub priority: Option<String>,
+
+    /// Only issues canceled on or after this date (YYYY-MM-DD)
+    #[arg(long, value_name = "DATE")]
+    pub canceled_since: Option<String>,
 
     #[arg(long, hide = true)]
     pub no_pager: bool,
@@ -150,6 +192,9 @@ pub struct CreateOpts {
     #[arg(long)]
     pub force: bool,
 
+    #[command(flatten)]
+    pub position: PositionArgs,
+
     /// Output as JSON
     #[arg(long)]
     pub json: bool,
@@ -200,6 +245,9 @@ pub struct UpdateOpts {
     /// Change due date
     #[arg(long)]
     pub due: Option<String>,
+
+    #[command(flatten)]
+    pub position: PositionArgs,
 
     /// Output as JSON
     #[arg(long)]
@@ -404,6 +452,90 @@ pub enum EpicAction {
     Update(EpicUpdateOpts),
     /// Add a comment to an epic (initiative + backing project, if any)
     Comment(EpicCommentOpts),
+    /// Move issues to a position of the epic (Linear's manual order)
+    Move(EpicMoveOpts),
+    /// Check the order against blocking relations (exit 1 if a blocked issue is above its blocker)
+    Check(EpicCheckOpts),
+}
+
+#[derive(Parser, Debug)]
+pub struct EpicCheckOpts {
+    /// Epic ID (slugId, UUID, or Linear URL)
+    pub epic_id: crate::domain::ids::EpicRef,
+}
+
+/// Where to put issues in a project's manual order. At most one; with none,
+/// the caller's default applies (D2: last).
+#[derive(Args, Debug, Clone, Default)]
+#[group(required = false, multiple = false)]
+pub struct PositionArgs {
+    /// Put the issue(s) at the top of the project's order
+    #[arg(long)]
+    pub first: bool,
+    /// Put the issue(s) at the bottom (default when a project is involved)
+    #[arg(long)]
+    pub last: bool,
+    /// Put the issue(s) right after this issue
+    #[arg(long, value_name = "ID")]
+    pub after: Option<IssueKey>,
+    /// Put the issue(s) right before this issue
+    #[arg(long, value_name = "ID")]
+    pub before: Option<IssueKey>,
+}
+
+/// Same as `PositionArgs`, but exactly one is required.
+#[derive(Args, Debug, Clone)]
+#[group(required = true, multiple = false)]
+pub struct RequiredPositionArgs {
+    /// Put the issue(s) at the top of the project's order
+    #[arg(long)]
+    pub first: bool,
+    /// Put the issue(s) at the bottom
+    #[arg(long)]
+    pub last: bool,
+    /// Put the issue(s) right after this issue
+    #[arg(long, value_name = "ID")]
+    pub after: Option<IssueKey>,
+    /// Put the issue(s) right before this issue
+    #[arg(long, value_name = "ID")]
+    pub before: Option<IssueKey>,
+}
+
+fn target_of(first: bool, last: bool, after: &Option<IssueKey>, before: &Option<IssueKey>) -> Option<Target> {
+    match (first, last, after, before) {
+        (true, _, _, _) => Some(Target::First),
+        (_, true, _, _) => Some(Target::Last),
+        (_, _, Some(a), _) => Some(Target::After(a.clone())),
+        (_, _, _, Some(b)) => Some(Target::Before(b.clone())),
+        _ => None,
+    }
+}
+
+impl PositionArgs {
+    /// `None` = no flag given; resolved to the default once, at the border.
+    pub fn target(&self) -> Option<Target> {
+        target_of(self.first, self.last, &self.after, &self.before)
+    }
+}
+
+impl RequiredPositionArgs {
+    pub fn target(&self) -> Target {
+        target_of(self.first, self.last, &self.after, &self.before)
+            .expect("clap requires exactly one position flag")
+    }
+}
+
+#[derive(Parser, Debug)]
+pub struct EpicMoveOpts {
+    /// Epic ID (slugId, UUID, or Linear URL)
+    pub epic_id: crate::domain::ids::EpicRef,
+
+    /// Issues to move, kept together in this order
+    #[arg(required = true)]
+    pub issue_ids: Vec<IssueKey>,
+
+    #[command(flatten)]
+    pub position: RequiredPositionArgs,
 }
 
 #[derive(Parser, Debug)]
@@ -450,7 +582,15 @@ pub struct EpicListOpts {
 #[derive(Parser, Debug)]
 pub struct EpicViewOpts {
     /// Epic ID (slugId, UUID, or Linear URL)
-    pub epic_id: String,
+    pub epic_id: crate::domain::ids::EpicRef,
+
+    /// Also print the epic's long body (hidden by default)
+    #[arg(long)]
+    pub body: bool,
+
+    /// Add blocked_by / blocks columns (one extra request per project)
+    #[arg(long)]
+    pub relations: bool,
 
     /// Output as JSON
     #[arg(long)]
@@ -460,17 +600,20 @@ pub struct EpicViewOpts {
 #[derive(Parser, Debug)]
 pub struct EpicAddOpts {
     /// Epic ID (slugId, UUID, or Linear URL)
-    pub epic_id: String,
+    pub epic_id: crate::domain::ids::EpicRef,
 
-    /// Issue IDs to assign
+    /// Issue IDs to assign (placed together, in this order; default: at the end)
     #[arg(required = true)]
-    pub issue_ids: Vec<String>,
+    pub issue_ids: Vec<IssueKey>,
+
+    #[command(flatten)]
+    pub position: PositionArgs,
 }
 
 #[derive(Parser, Debug)]
 pub struct EpicUpdateOpts {
     /// Epic ID (slugId, UUID, or Linear URL)
-    pub epic_id: String,
+    pub epic_id: crate::domain::ids::EpicRef,
 
     /// Change title (applied to initiative + backing project, truncated)
     #[arg(long)]
@@ -480,7 +623,7 @@ pub struct EpicUpdateOpts {
     #[arg(short, long)]
     pub description: Option<String>,
 
-    /// Replace the long markdown body from a file
+    /// Replace the long markdown body from a file (`-` reads stdin)
     #[arg(long)]
     pub description_file: Option<String>,
 
@@ -492,6 +635,10 @@ pub struct EpicUpdateOpts {
     #[arg(long)]
     pub target_date: Option<String>,
 
+    /// Set the status of the epic and of its backing project together
+    #[arg(long, value_enum, ignore_case = true)]
+    pub status: Option<crate::domain::status::EpicStatus>,
+
     /// Output as JSON
     #[arg(long)]
     pub json: bool,
@@ -500,7 +647,7 @@ pub struct EpicUpdateOpts {
 #[derive(Parser, Debug)]
 pub struct EpicCommentOpts {
     /// Epic ID (slugId, UUID, or Linear URL)
-    pub epic_id: String,
+    pub epic_id: crate::domain::ids::EpicRef,
 
     /// Comment text
     pub body: Option<String>,
@@ -578,7 +725,7 @@ pub struct ProjectUpdateOpts {
     #[arg(short, long)]
     pub description: Option<String>,
 
-    /// Replace the long markdown body from a file
+    /// Replace the long markdown body from a file (`-` reads stdin)
     #[arg(long)]
     pub description_file: Option<String>,
 
@@ -646,7 +793,7 @@ pub fn command_prefers_machine_mode(command: &Command) -> bool {
             EpicAction::View(view) => view.json,
             EpicAction::Add(_) => false,
             EpicAction::Update(update) => update.json,
-            EpicAction::Comment(_) => false,
+            EpicAction::Comment(_) | EpicAction::Move(_) | EpicAction::Check(_) => false,
         },
         Command::Project(opts) => match &opts.action {
             ProjectAction::Create(create) => create.json,
@@ -661,6 +808,9 @@ pub fn command_prefers_machine_mode(command: &Command) -> bool {
             None => opts.json,
         },
         Command::Comments(opts) => opts.json,
+        Command::States(opts) => opts.json,
+        Command::History(opts) => opts.json,
+        Command::Attach(_) => false,
         Command::Comment(_)
         | Command::Relate(_)
         | Command::Unlink(_)
@@ -764,24 +914,16 @@ pub fn normalize_priority(
     ))
 }
 
-/// Normaliza el valor de sort
-pub fn normalize_sort(sort: &str) -> String {
-    match sort.to_lowercase().as_str() {
-        "updated" | "updatedat" => {
-            if sort.to_lowercase() == "updated" {
-                emit_note("ℹ Sort \"updated\" → normalized to \"updatedAt\"");
-            }
-            "updatedAt".to_string()
-        }
-        "created" | "createdat" => "createdAt".to_string(),
-        "priority" => "priority".to_string(),
-        other => other.to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // --- T02 / AX-13: `--sort` is a closed set; an unknown value fails ---
+    // Real: `lql list --sort manual` exited 0 on 1.8.0 and sorted by priority.
+    #[test]
+    fn test_sort_unknown_rejected_by_clap() {
+        assert!(Cli::try_parse_from(["lql", "list", "--sort", "foo"]).is_err());
+    }
     use std::collections::HashMap;
 
     fn state_aliases() -> HashMap<String, String> {
@@ -931,17 +1073,6 @@ mod tests {
     fn test_normalize_priority_invalid() {
         assert!(normalize_priority("critical", &priority_aliases()).is_err());
         assert!(normalize_priority("5", &priority_aliases()).is_err());
-    }
-
-    // ERR-13: --sort updated → updatedAt
-    #[test]
-    fn test_normalize_sort_updated() {
-        assert_eq!(normalize_sort("updated"), "updatedAt");
-    }
-
-    #[test]
-    fn test_normalize_sort_priority_passthrough() {
-        assert_eq!(normalize_sort("priority"), "priority");
     }
 
     #[test]
@@ -1297,16 +1428,6 @@ mod tests {
         }
     }
 
-    // ERR-13 variantes
-    #[test]
-    fn test_normalize_sort_variants() {
-        assert_eq!(normalize_sort("Updated"), "updatedAt");
-        assert_eq!(normalize_sort("UPDATED"), "updatedAt");
-        assert_eq!(normalize_sort("updatedAt"), "updatedAt");
-        assert_eq!(normalize_sort("created"), "createdAt");
-        assert_eq!(normalize_sort("createdAt"), "createdAt");
-    }
-
     // ===================================================================
     // Agentic experience tests — fixtures from real Claude Code sessions.
     // Each test reproduces a real invocation that failed in production.
@@ -1508,7 +1629,7 @@ mod tests {
         .unwrap();
         if let Command::Epic(opts) = cli.command {
             if let EpicAction::Update(update) = opts.action {
-                assert_eq!(update.epic_id, "cb19ff35fa52");
+                assert_eq!(update.epic_id.to_string(), "cb19ff35fa52");
                 assert_eq!(update.description_file.as_deref(), Some("plan.md"));
             } else {
                 panic!("Expected EpicAction::Update");
@@ -1553,7 +1674,7 @@ mod tests {
                 .unwrap();
         if let Command::Epic(opts) = cli.command {
             if let EpicAction::Comment(comment) = opts.action {
-                assert_eq!(comment.epic_id, "cb19ff35fa52");
+                assert_eq!(comment.epic_id.to_string(), "cb19ff35fa52");
                 assert_eq!(comment.body.as_deref(), Some("Progress update"));
                 assert!(comment.body_flag.is_none());
             } else {
@@ -1811,13 +1932,5 @@ mod proptest_tests {
             prop_assert!(result.is_err());
         }
 
-        // Sort normaliza "updated" en cualquier casing a "updatedAt"
-        #[test]
-        fn prop_sort_updated_any_case(
-            s in prop::string::string_regex("[uU][pP][dD][aA][tT][eE][dD]").unwrap()
-        ) {
-            let result = normalize_sort(&s);
-            prop_assert_eq!(result, "updatedAt");
-        }
     }
 }

@@ -1,0 +1,18 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "ba2c7bcdaf11b1d19c725f72cf58d82189815d3b0a7688baf71635ccfee9aa0e"
+  },
+  "payload": {
+    "case": 25,
+    "date": "2026-11-28",
+    "needs": [
+      "epic_order"
+    ],
+    "queries": [
+      "{ projects(filter:{name:{eq:\"literal-2\"}}){ nodes { issues(first:30){ nodes { identifier sortOrder title } } } } }"
+    ],
+    "response": null,
+    "error": null
+  }
+}

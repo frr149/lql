@@ -1,0 +1,26 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "85411ad69a28a5481578c1516583e28f3ee739fef76e8ba5b12f5d8439dbb413"
+  },
+  "payload": {
+    "case": 3,
+    "date": "2026-11-26",
+    "needs": [
+      "reposition",
+      "field_lookup",
+      "epic_order"
+    ],
+    "queries": [
+      "{ issue(id: \"XA-15\") { id } }",
+      "mutation { issueUpdate(id: \"literal-3\", input: {sortOrder: $so}) { success } }",
+      "{ issues(filter: {project: {name: {eq: \"literal-2\"}}}, orderBy: createdAt) { nodes { identifier sortOrder } } }"
+    ],
+    "response": {
+      "issueUpdate": {
+        "success": true
+      }
+    },
+    "error": null
+  }
+}

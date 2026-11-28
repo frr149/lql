@@ -1,9 +1,4 @@
-fn looks_like_issue_id(s: &str) -> bool {
-    let Some((team, num)) = s.split_once('-') else {
-        return false;
-    };
-    !team.is_empty() && team.chars().all(|c| c.is_ascii_uppercase()) && num.parse::<u32>().is_ok()
-}
+use crate::domain::ids::looks_like_issue_key as looks_like_issue_id;
 
 /// Reorder/fix args for known patterns where agents get positional arguments wrong.
 /// Returns a new Vec if normalization was needed, None otherwise.

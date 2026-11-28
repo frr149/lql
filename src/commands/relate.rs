@@ -1,42 +1,9 @@
 use crate::cli::{RelateOpts, UnlinkOpts};
 use crate::client::{Client, GraphQLClient};
+use crate::domain::ids::{IssueKey, IssueRef, IssueUuid, ProjectId, ProjectRef};
+use crate::domain::relations::{BlockEdge, RelationArg, RelationKind, new_relation};
 use crate::commands::update::find_issue_by_identifier;
 use crate::config::Config;
-
-/// Resultado de normalizar un tipo de relación
-#[derive(Debug)]
-pub struct NormalizedRelation {
-    /// Tipo de relación para la API (blocks o related)
-    pub api_type: &'static str,
-    /// Si hay que invertir from/to (blocked-by → blocks invertido)
-    pub invert: bool,
-    /// Nombre para mostrar al usuario
-    pub display: &'static str,
-}
-
-/// Normaliza el tipo de relación. Devuelve error si es inválido.
-pub fn normalize_relation_type(input: &str) -> Result<NormalizedRelation, String> {
-    match input.to_lowercase().as_str() {
-        "blocks" => Ok(NormalizedRelation {
-            api_type: "blocks",
-            invert: false,
-            display: "blocks",
-        }),
-        "blocked-by" | "blockedby" => Ok(NormalizedRelation {
-            api_type: "blocks",
-            invert: true,
-            display: "blocked-by",
-        }),
-        "related" | "relates" | "relates-to" | "relatesto" => Ok(NormalizedRelation {
-            api_type: "related",
-            invert: false,
-            display: "related",
-        }),
-        other => Err(format!(
-            "Unknown relation type \"{other}\". Available: blocks, blocked-by, related"
-        )),
-    }
-}
 
 pub fn run(config: &Config, opts: &RelateOpts) -> Result<(), String> {
     // Si el tipo es "unlink", delegar a run_unlink
@@ -47,75 +14,95 @@ pub fn run(config: &Config, opts: &RelateOpts) -> Result<(), String> {
         };
         return run_unlink(config, &unlink_opts);
     }
-
     let client = Client::new(&config.auth)?;
+    let (out, warning) = relate_output(&client, opts)?;
+    println!("{out}");
+    if let Some(w) = warning {
+        crate::print_warning(&w, crate::cli::machine_mode());
+    }
+    Ok(())
+}
 
-    // Normalizar tipo de relación
-    let norm = normalize_relation_type(&opts.relation_type)?;
-    let (from_id, to_id) = if norm.invert {
-        (&opts.to, &opts.from)
-    } else {
-        (&opts.from, &opts.to)
-    };
+fn issue_ref(issue: &serde_json::Value) -> Result<IssueRef, String> {
+    Ok(IssueRef {
+        key: issue["identifier"].as_str().ok_or("issue without identifier")?.parse()?,
+        uuid: IssueUuid::from_linear(issue["id"].as_str().ok_or("Could not get issue UUID")?),
+    })
+}
 
-    // Resolver UUIDs
-    let from_issue = find_issue_by_identifier(&client, from_id)?;
-    let to_issue = find_issue_by_identifier(&client, to_id)?;
-
-    let from_uuid = from_issue
-        .get("id")
-        .and_then(|v| v.as_str())
-        .ok_or("Could not get source issue UUID")?;
-    let to_uuid = to_issue
-        .get("id")
-        .and_then(|v| v.as_str())
-        .ok_or("Could not get target issue UUID")?;
+/// Creates the relation; returns the confirmation and, for a block inside one
+/// project whose order contradicts it, a warning with the fixing command (M7).
+pub(crate) fn relate_output(
+    client: &dyn GraphQLClient,
+    opts: &RelateOpts,
+) -> Result<(String, Option<String>), String> {
+    let arg = RelationArg::parse(&opts.relation_type)?;
+    let a_issue = find_issue_by_identifier(client, &opts.from)?;
+    let b_issue = find_issue_by_identifier(client, &opts.to)?;
+    let rel = new_relation(arg, issue_ref(&a_issue)?, issue_ref(&b_issue)?);
 
     let variables = serde_json::json!({
         "input": {
-            "issueId": from_uuid,
-            "relatedIssueId": to_uuid,
-            "type": norm.api_type,
+            "issueId": rel.from.uuid.as_str(),
+            "relatedIssueId": rel.to.uuid.as_str(),
+            "type": rel.kind.api_name(),
         }
     });
-
     let data = client.query(crate::queries::RELATION_MUTATION, variables)?;
-
     let success = data
         .get("issueRelationCreate")
         .and_then(|r| r.get("success"))
         .and_then(|s| s.as_bool())
         .unwrap_or(false);
-
-    if success {
-        println!("✓ {} {} {}", opts.from, norm.display, opts.to);
-    } else {
+    if !success {
         return Err(format!(
             "Failed to create relation {} {} {}",
-            opts.from, norm.display, opts.to
+            opts.from,
+            arg.display(),
+            opts.to
         ));
     }
+    let out = format!("✓ {} {} {}", opts.from, arg.display(), opts.to);
 
-    Ok(())
+    // Order check: only a block, only when both are in the same project.
+    let same_project = a_issue["project"]["id"].as_str().filter(|p| Some(*p) == b_issue["project"]["id"].as_str());
+    let warning = match (rel.kind, same_project) {
+        (RelationKind::Blocks, Some(pid)) => {
+            let project = ProjectRef {
+                id: ProjectId::from_linear(pid),
+                name: a_issue["project"]["name"].as_str().unwrap_or("project").to_string(),
+            };
+            // Advisory: the relation is already created; a read failure here
+            // becomes a warning, never a failed command (a retry would duplicate it).
+            match crate::order::read_order(client, &project) {
+                Err(e) => Some(format!("could not check the order: {e}")),
+                Ok(order) => {
+                    let edge = BlockEdge { blocker: rel.from.key.clone(), blocked: rel.to.key.clone() };
+                    match crate::order::check_order(&order, &[edge]) {
+                        crate::order::OrderCheck::Consistent { .. } => None,
+                        crate::order::OrderCheck::Violated(vs) => {
+                            Some(crate::commands::epic::fix_line(vs.first(), None))
+                        }
+                    }
+                }
+            }
+        }
+        _ => None,
+    };
+    Ok((out, warning))
 }
 
 /// Busca el ID de una relación entre dos issues (en cualquier dirección).
 fn find_relation_id(
-    client: &Client,
+    client: &dyn GraphQLClient,
     from_identifier: &str,
     to_identifier: &str,
 ) -> Result<String, String> {
-    let (team, number) = from_identifier
-        .split_once('-')
-        .ok_or_else(|| format!("Invalid identifier: {from_identifier}"))?;
-    let number: i64 = number
-        .parse()
-        .map_err(|_| format!("Invalid issue number in {from_identifier}"))?;
-
+    let key: IssueKey = from_identifier.parse()?;
     let variables = serde_json::json!({
         "filter": {
-            "team": { "key": { "eq": team } },
-            "number": { "eq": number }
+            "team": { "key": { "eq": key.team().as_str() } },
+            "number": { "eq": key.number() }
         }
     });
 
@@ -209,72 +196,27 @@ pub fn run_unlink(config: &Config, opts: &UnlinkOpts) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake_linear::FakeLinear;
 
-    // ERR-68: blocks normaliza correctamente
-    #[test]
-    fn test_normalize_blocks() {
-        let r = normalize_relation_type("blocks").unwrap();
-        assert_eq!(r.api_type, "blocks");
-        assert!(!r.invert);
-        assert_eq!(r.display, "blocks");
+    fn parse(s: &str) -> RelationArg {
+        RelationArg::parse(s).unwrap()
     }
 
-    // ERR-69: blocked-by invierte y normaliza
+    // ERR-68..71 + AX-09 / AX-12: aliases, case and the error listing types.
     #[test]
-    fn test_normalize_blocked_by() {
-        let r = normalize_relation_type("blocked-by").unwrap();
-        assert_eq!(r.api_type, "blocks");
-        assert!(r.invert);
-        assert_eq!(r.display, "blocked-by");
-    }
-
-    // ERR-69b: blockedby (sin guión) también funciona
-    #[test]
-    fn test_normalize_blockedby_no_hyphen() {
-        let r = normalize_relation_type("blockedby").unwrap();
-        assert!(r.invert);
-    }
-
-    // ERR-70: related
-    #[test]
-    fn test_normalize_related() {
-        let r = normalize_relation_type("related").unwrap();
-        assert_eq!(r.api_type, "related");
-        assert!(!r.invert);
-    }
-
-    // ERR-71: tipo inválido
-    #[test]
-    fn test_normalize_invalid_type() {
-        let err = normalize_relation_type("depends-on").unwrap_err();
-        assert!(err.contains("Unknown relation type"), "{err}");
-        assert!(err.contains("blocks, blocked-by, related"), "{err}");
-    }
-
-    // Case insensitive
-    #[test]
-    fn test_normalize_case_insensitive() {
-        assert!(normalize_relation_type("Blocks").is_ok());
-        assert!(normalize_relation_type("RELATED").is_ok());
-        assert!(normalize_relation_type("Blocked-By").is_ok());
-    }
-
-    // ===================================================================
-    // Agentic experience tests — fixtures from real Claude Code sessions.
-    // ===================================================================
-
-    // --- AX-09: `relates` → should normalize to `related` ---
-    // Real: 'error: Unknown relation type "relates"'
-    #[test]
-    fn test_normalize_relates_to_related() {
-        let r = normalize_relation_type("relates").unwrap();
-        assert_eq!(r.api_type, "related");
-        assert!(!r.invert);
+    fn test_relation_arg_aliases_and_error() {
+        assert_eq!(parse("Blocks"), RelationArg::Blocks);
+        assert_eq!(parse("Blocked-By"), RelationArg::BlockedBy);
+        assert_eq!(parse("blockedby"), RelationArg::BlockedBy);
+        assert_eq!(parse("RELATED"), RelationArg::Related);
+        assert_eq!(parse("relates"), RelationArg::Related);
+        assert_eq!(parse("relates-to"), RelationArg::Related);
+        let err = RelationArg::parse("depends-on").unwrap_err();
+        assert!(err.contains("Unknown relation type") && err.contains("blocks, blocked-by, related, duplicate-of"), "{err}");
     }
 
     // --- AX-10: `lql relate PROD-834 PROD-833 blocked-by` ---
     // Reordering happens in middleware::normalize_args (pre-clap).
-    // This test verifies the end-to-end result after middleware.
     #[test]
     fn test_relate_reorder_from_to_type() {
         use crate::cli::Cli;
@@ -291,9 +233,7 @@ mod tests {
         let fixed = middleware::normalize_args(&raw).expect("should reorder");
         let cli = Cli::try_parse_from(&fixed).unwrap();
         if let crate::cli::Command::Relate(opts) = cli.command {
-            let norm = normalize_relation_type(&opts.relation_type).unwrap();
-            assert_eq!(norm.api_type, "blocks");
-            assert!(norm.invert);
+            assert_eq!(parse(&opts.relation_type), RelationArg::BlockedBy);
             assert_eq!(opts.from, "PROD-834");
             assert_eq!(opts.to, "PROD-833");
         } else {
@@ -301,12 +241,53 @@ mod tests {
         }
     }
 
-    // --- AX-12: `relates-to` → should normalize to `related` ---
-    // Real: 'error: Unknown relation type "relates-to"'
+    fn opts(a: &str, t: &str, b: &str) -> RelateOpts {
+        RelateOpts { from: a.into(), relation_type: t.into(), to: b.into() }
+    }
+
     #[test]
-    fn test_normalize_relates_to_hyphenated() {
-        let r = normalize_relation_type("relates-to").unwrap();
-        assert_eq!(r.api_type, "related");
-        assert!(!r.invert);
+    fn test_relate_blocked_by_and_duplicate_of_directions() {
+        let fake = FakeLinear::new();
+        let a = fake.add_issue("a", None, 1.0);
+        let b = fake.add_issue("b", None, 2.0);
+        relate_output(&fake, &opts(&a, "blocked-by", &b)).unwrap();
+        relate_output(&fake, &opts(&a, "duplicate-of", &b)).unwrap();
+        let s = fake.state.borrow();
+        let rels: Vec<(String, String, String)> = s.relations.iter().map(|r| (r.kind.clone(), r.from.clone(), r.to.clone())).collect();
+        drop(s);
+        assert_eq!(rels, vec![
+            ("blocks".into(), fake.uuid_of(&b), fake.uuid_of(&a)),
+            ("duplicate".into(), fake.uuid_of(&a), fake.uuid_of(&b)),
+        ]);
+    }
+
+    #[test]
+    fn test_relate_order_check_failure_is_a_warning() {
+        use crate::fake_linear::Fault;
+        let fake = FakeLinear::new();
+        let p = fake.add_project("P");
+        let blocked = fake.add_issue("blocked", Some(&p), 1.0);
+        let blocker = fake.add_issue("blocker", Some(&p), 2.0);
+        fake.fault("projectOrder", Fault::Error("Linear API server error (500)".into()));
+        let (out, warning) = relate_output(&fake, &opts(&blocker, "blocks", &blocked)).unwrap();
+        assert!(out.starts_with('✓'));
+        assert!(warning.unwrap().contains("could not check the order"));
+    }
+
+    #[test]
+    fn test_relate_warns_when_order_violated() {
+        let fake = FakeLinear::new();
+        let p = fake.add_project("P");
+        let blocked = fake.add_issue("blocked", Some(&p), 1.0);
+        let blocker = fake.add_issue("blocker", Some(&p), 2.0);
+        let (out, warning) = relate_output(&fake, &opts(&blocker, "blocks", &blocked)).unwrap();
+        assert!(out.starts_with('✓'), "{out}");
+        let w = warning.expect("a warning");
+        assert!(w.contains(&format!("lql epic move <EPIC> {blocked} --after {blocker}")), "{w}");
+        // Consistent order: no warning.
+        let (_, none) = relate_output(&fake, &opts(&blocked, "related", &blocker)).unwrap();
+        assert!(none.is_none());
+        let (_, none) = relate_output(&fake, &opts(&blocked, "blocked-by", &blocker)).unwrap();
+        assert!(none.is_some(), "blocked-by is the same block, same warning");
     }
 }

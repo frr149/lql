@@ -1,0 +1,64 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "c0a1565297b15d15b5d8477512173d131dbec99ac561f81c10ed9fe5c08117be"
+  },
+  "payload": {
+    "case": 12,
+    "date": "2026-11-25",
+    "needs": [
+      "epic_status"
+    ],
+    "queries": [
+      "query{initiatives(filter:{slugId:{eq:\"literal-4\"}}){nodes{id name status projects{nodes{id}}}} projectStatuses{nodes{id name type}}}"
+    ],
+    "response": {
+      "initiatives": {
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000019",
+            "name": "Name 3",
+            "status": "Active",
+            "projects": {
+              "nodes": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000020"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "projectStatuses": {
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000021",
+            "name": "Name 1",
+            "type": "backlog"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000022",
+            "name": "Name 4",
+            "type": "started"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000023",
+            "name": "Name 5",
+            "type": "planned"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000024",
+            "name": "Name 6",
+            "type": "canceled"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000025",
+            "name": "Name 7",
+            "type": "completed"
+          }
+        ]
+      }
+    },
+    "error": null
+  }
+}

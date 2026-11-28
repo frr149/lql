@@ -1,0 +1,25 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "97a47d863786bcdf2bd04ca74da60e6e12ddc8eb9b814f5f151e99dd7b2d2d69"
+  },
+  "payload": {
+    "case": 13,
+    "date": "2026-11-25",
+    "needs": [
+      "epic_status"
+    ],
+    "queries": [
+      "mutation{projectUpdate(id:\"00000000-0000-4000-8000-000000000020\",input:{statusId:\"00000000-0000-4000-8000-000000000024\"}){success} initiativeUpdate(id:\"00000000-0000-4000-8000-000000000019\",input:{status:Completed, name:\"literal-5\"}){success}}"
+    ],
+    "response": {
+      "projectUpdate": {
+        "success": true
+      },
+      "initiativeUpdate": {
+        "success": true
+      }
+    },
+    "error": null
+  }
+}

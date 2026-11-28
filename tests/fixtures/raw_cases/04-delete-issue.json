@@ -1,0 +1,22 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "8fb1f5ff111d3adb1a10283cc6cd1a11e37871086826ecf06ce909d8d0478510"
+  },
+  "payload": {
+    "case": 4,
+    "date": "2026-11-04",
+    "needs": [
+      "delete_issue"
+    ],
+    "queries": [
+      "mutation { issueDelete(id: \"00000000-0000-4000-8000-000000000018\") { success } }"
+    ],
+    "response": {
+      "issueDelete": {
+        "success": true
+      }
+    },
+    "error": null
+  }
+}

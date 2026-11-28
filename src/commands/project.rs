@@ -163,7 +163,7 @@ fn run_update(config: &Config, opts: &ProjectUpdateOpts) -> Result<(), String> {
     )?;
 
     let body =
-        get_description_from_args(opts.description.as_ref(), opts.description_file.as_ref())?;
+        crate::commands::create::explicit_body_from_args(opts.description.as_ref(), opts.description_file.as_ref())?;
 
     let mut input = serde_json::Map::new();
     let mut fields: Vec<String> = Vec::new();
@@ -287,7 +287,7 @@ pub(crate) fn find_project_by_ref(
         serde_json::json!({"slugId": {"eq": trimmed}}),
         serde_json::json!({"name": {"eqIgnoreCase": trimmed}}),
     ];
-    if looks_like_uuid(&trimmed) {
+    if crate::domain::ids::looks_like_uuid(&trimmed) {
         or_conditions.push(serde_json::json!({"id": {"eq": trimmed}}));
     }
     let filter = serde_json::json!({ "or": or_conditions });
@@ -305,14 +305,6 @@ pub(crate) fn find_project_by_ref(
         .ok_or_else(|| format!("Project \"{project_ref}\" not found."))
 }
 
-fn looks_like_uuid(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    bytes.len() == 36
-        && bytes.iter().enumerate().all(|(i, &c)| match i {
-            8 | 13 | 18 | 23 => c == b'-',
-            _ => c.is_ascii_hexdigit(),
-        })
-}
 
 #[cfg(test)]
 mod tests {

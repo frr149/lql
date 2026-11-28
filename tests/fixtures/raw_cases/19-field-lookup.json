@@ -1,0 +1,18 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "ab32beefd69e09a298c5bb31428bbd32f4a100e898ff29472781b58efe4a9c2a"
+  },
+  "payload": {
+    "case": 19,
+    "date": "2026-11-27",
+    "needs": [
+      "field_lookup"
+    ],
+    "queries": [
+      "query { issue(id: \"literal-3\") { title } }"
+    ],
+    "response": null,
+    "error": null
+  }
+}

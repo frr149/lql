@@ -33,7 +33,7 @@ fn team_from(cats: &[usize]) -> TeamInfo {
         .map(|(i, &c)| StateInfo {
             id: format!("id{i}"),
             name: format!("S{i}"),
-            state_type: CATEGORIES[c].to_string(),
+            state_type: lql::domain::status::StateType::parse(CATEGORIES[c]).unwrap(),
         })
         .collect();
     TeamInfo {

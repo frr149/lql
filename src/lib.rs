@@ -3,8 +3,14 @@ pub mod cli;
 pub mod client;
 pub mod commands;
 pub mod config;
+pub mod domain;
+#[cfg(test)]
+pub mod fake_linear;
+#[cfg(test)]
+pub mod fixtures;
 pub mod format;
 pub mod middleware;
+pub mod order;
 pub mod queries;
 
 use clap::Parser;
@@ -52,6 +58,9 @@ pub fn run() -> i32 {
         cli::Command::Epic(opts) => commands::epic::run(&config, &opts),
         cli::Command::Project(opts) => commands::project::run(&config, &opts),
         cli::Command::Raw(opts) => commands::raw::run(&config, &opts),
+        cli::Command::States(opts) => commands::states::run(&config, &opts),
+        cli::Command::Attach(opts) => commands::attach::run(&config, &opts),
+        cli::Command::History(opts) => commands::history::run(&config, &opts),
     };
 
     if let Err(e) = result {

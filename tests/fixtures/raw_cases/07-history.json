@@ -1,0 +1,18 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "6e62129dbdf754881d5523dedd26a4a1f3e7f4dd74b204da0216a6863c6231f3"
+  },
+  "payload": {
+    "case": 7,
+    "date": "2026-11-16",
+    "needs": [
+      "history"
+    ],
+    "queries": [
+      "query { issue(id: \"XB-21\") { history(first: 30) { nodes { createdAt actor { name } fromProject { name } toProject { name } fromState{name} toState{name} updatedDescription addedLabelIds } } } }"
+    ],
+    "response": null,
+    "error": null
+  }
+}
