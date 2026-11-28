@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.1](https://github.com/frr149/lql/releases/tag/v1.9.1) - 2026-11-28
+
+First published build of the 1.9 changes below. The v1.9.0 tag has no release: its
+aarch64-apple-darwin job failed because GitHub retired the macos-14 arm64 runner.
+
+### Fixed
+
+- Release CI builds aarch64-apple-darwin on `macos-15`.
+
 ## [1.9.0](https://github.com/frr149/lql/releases/tag/v1.9.0) - 2026-11-28
 
 Epic order (Linear's manual `sortOrder`) and the gaps that made agents fall back to `lql raw`.
