@@ -255,6 +255,7 @@ Values: blocks, duplicate, related, similar
 - `ProjectStatusType` (ENUM): backlog, planned, started, paused, completed, canceled
   (a project's status is set with `ProjectUpdateInput.statusId`, the id of a
   `projectStatuses` node of that type)
-- Workflow state `type`: triage, backlog, unstarted, started, completed, canceled
+- Workflow state `type`: triage, backlog, unstarted, started, completed, canceled,
+  duplicate (the "Duplicate" state was of type `canceled` until 2026-11-28)
 - `IssueHistory` records state, project, assignee, title, priority, due date,
   labels and relation changes; it does **not** record `sortOrder` changes.

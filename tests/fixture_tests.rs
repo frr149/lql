@@ -286,6 +286,7 @@ fn test_issue_state_types_are_valid() {
         "completed",
         "canceled",
         "triage",
+        "duplicate",
     ];
 
     for team in teams {

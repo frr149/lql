@@ -201,7 +201,7 @@ fn standard_states(team: &str) -> Vec<FakeState> {
         ("In Progress", "started"),
         ("Done", "completed"),
         ("Canceled", "canceled"),
-        ("Duplicate", "canceled"),
+        ("Duplicate", "duplicate"),
     ]
     .iter()
     .map(|(n, k)| FakeState {
@@ -1200,8 +1200,8 @@ impl FakeLinear {
             let kind = s
                 .state_of(&team, &st)
                 .map(|x| (x.name.clone(), x.kind.clone()));
-            if let Some((name, _)) = &kind
-                && name == "Duplicate"
+            if let Some((_, k)) = &kind
+                && k == "duplicate"
             {
                 let uuid = s.issues[idx].uuid.clone();
                 if !s
@@ -1212,7 +1212,10 @@ impl FakeLinear {
                     return Err("Linear API error: missing duplicate relation".into());
                 }
             }
-            if kind.as_ref().is_some_and(|(_, k)| k == "canceled") {
+            if kind
+                .as_ref()
+                .is_some_and(|(_, k)| k == "canceled" || k == "duplicate")
+            {
                 s.issues[idx].canceled_at = Some(now.clone());
             }
             s.issues[idx].state = st;

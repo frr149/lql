@@ -899,7 +899,15 @@ pub fn normalize_state(state: &str, aliases: &std::collections::HashMap<String, 
         }
     }
     // Si ya es un valor API válido, devolver tal cual
-    let api_values = ["backlog", "unstarted", "started", "completed", "canceled"];
+    let api_values = [
+        "triage",
+        "backlog",
+        "unstarted",
+        "started",
+        "completed",
+        "canceled",
+        "duplicate",
+    ];
     let lower = state.to_lowercase();
     if api_values.contains(&lower.as_str()) {
         return lower;

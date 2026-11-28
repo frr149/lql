@@ -12,7 +12,19 @@ use lql::client::{LinearMeta, StateInfo, TeamInfo};
 use proptest::prelude::*;
 use std::collections::HashMap;
 
-const CATEGORIES: [&str; 5] = ["backlog", "unstarted", "started", "completed", "canceled"];
+/// Every workflow state type of the Linear schema (introspected 2026-11-28).
+const CATEGORIES: [&str; 7] = [
+    "triage",
+    "backlog",
+    "unstarted",
+    "started",
+    "completed",
+    "canceled",
+    "duplicate",
+];
+/// Index past `CATEGORIES`: a state of a type lql does not know (`limbo`).
+const UNKNOWN: usize = CATEGORIES.len();
+const KINDS: usize = CATEGORIES.len() + 1;
 
 fn aliases() -> HashMap<String, String> {
     HashMap::from([
@@ -33,7 +45,9 @@ fn team_from(cats: &[usize]) -> TeamInfo {
         .map(|(i, &c)| StateInfo {
             id: format!("id{i}"),
             name: format!("S{i}"),
-            state_type: lql::domain::status::StateType::parse(CATEGORIES[c]).unwrap(),
+            state_type: lql::domain::status::StateType::from_linear(
+                CATEGORIES.get(c).copied().unwrap_or("limbo"),
+            ),
         })
         .collect();
     TeamInfo {
@@ -48,7 +62,7 @@ fn team_from(cats: &[usize]) -> TeamInfo {
 proptest! {
     /// R1 — name round-trip: every display name resolves to its own state.
     #[test]
-    fn prop_name_roundtrip(cats in prop::collection::vec(0usize..5, 1..8)) {
+    fn prop_name_roundtrip(cats in prop::collection::vec(0usize..KINDS, 1..8)) {
         let team = team_from(&cats);
         let meta = LinearMeta { teams: vec![team.clone()], labels: vec![] };
         for s in &team.states {
@@ -62,7 +76,7 @@ proptest! {
     /// Cardinality + permutation invariance on the category-resolution path.
     #[test]
     fn prop_category_cardinality_and_permutation(
-        cats in prop::collection::vec(0usize..5, 1..8)
+        cats in prop::collection::vec(0usize..KINDS, 1..8)
     ) {
         let team = team_from(&cats);
         let mut reversed = team.states.clone();
@@ -89,6 +103,29 @@ proptest! {
                     prop_assert!(r1.is_err(), "ambiguous category must error, not pick");
                     prop_assert!(r2.is_err(), "ambiguous category must error, not pick");
                 }
+            }
+        }
+    }
+
+    /// V8a: whatever the input, a resolved state of a known category has
+    /// exactly that category (canceled never lands on duplicate, nor the
+    /// reverse), and a state of an unknown type is never reached by category.
+    #[test]
+    fn prop_category_resolves_to_its_own_type(
+        cats in prop::collection::vec(0usize..KINDS, 1..8)
+    ) {
+        let team = team_from(&cats);
+        let meta = LinearMeta { teams: vec![team.clone()], labels: vec![] };
+        let inputs = CATEGORIES
+            .iter()
+            .map(|c| c.to_string())
+            .chain(["Canceled", "Cancelled", "Done", "limbo", "unknown"].map(String::from));
+        for input in inputs {
+            if let Ok(got) = meta.find_state_for_mutation(&team, &input, &aliases()) {
+                let idx: usize = got.id[2..].parse().unwrap();
+                prop_assert_ne!(cats[idx], UNKNOWN, "{} reached an unknown-type state", input);
+                let wanted = lql::cli::normalize_state(&input, &aliases());
+                prop_assert_eq!(got.state_type.as_str(), wanted.as_str(), "{}", input);
             }
         }
     }

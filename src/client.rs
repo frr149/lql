@@ -409,12 +409,19 @@ fn parse_teams(data: &Value) -> Result<Vec<TeamInfo>, String> {
             .flatten()
         {
             let raw_type = get_str(s, "type")?;
-            // A state type outside the schema fails loud (never dropped).
-            let state_type = crate::domain::status::StateType::parse(&raw_type)
-                .ok_or_else(|| format!("Unknown workflow state type from Linear: {raw_type}"))?;
+            // A type outside the schema is kept as Unknown (never dropped, never
+            // fatal): it is reachable by name only, and the warning says so.
+            let state_type = crate::domain::status::StateType::from_linear(&raw_type);
+            let name = get_str(s, "name")?;
+            if state_type == crate::domain::status::StateType::Unknown {
+                eprintln!(
+                    "⚠ Team {key}: state \"{name}\" has a type lql does not know (\"{raw_type}\"); \
+                     it can only be targeted by its exact name. Update lql."
+                );
+            }
             states.push(StateInfo {
                 id: get_str(s, "id")?,
-                name: get_str(s, "name")?,
+                name,
                 state_type,
             });
         }

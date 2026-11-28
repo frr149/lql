@@ -255,7 +255,7 @@ fn check_duplicates(client: &dyn GraphQLClient, title: &str) -> Result<(), Strin
                     .and_then(|t| t.as_str())
                     .unwrap_or("");
                 // Solo advertir de issues activas
-                if state_type == "completed" || state_type == "canceled" {
+                if crate::domain::status::StateType::from_linear(state_type).is_closed() {
                     return None;
                 }
                 Some(format!("  {id} \"{t}\""))
@@ -788,5 +788,36 @@ mod tests {
             explicit_body_from_args(Some(&d), None),
             Ok(Some("x".into()))
         );
+    }
+
+    // 28-nov: Linear gave its Duplicate state a type of its own, `duplicate`,
+    // and every command that loads the teams failed (create among them).
+    #[test]
+    fn test_create_in_team_with_duplicate_state_type() {
+        let fake = FakeLinear::new();
+        assert!(
+            fake.state.borrow().teams[0]
+                .states
+                .iter()
+                .any(|s| s.kind == "duplicate")
+        );
+        let out = run_create(&fake, &["X"]).unwrap();
+        assert!(out.contains(" created ["), "{out}");
+    }
+
+    // A state type Linear adds later must not take down a command that does
+    // not use that state.
+    #[test]
+    fn test_create_survives_unknown_state_type() {
+        let fake = FakeLinear::new();
+        fake.state.borrow_mut().teams[0]
+            .states
+            .push(crate::fake_linear::FakeState {
+                id: "state-XA-limbo".into(),
+                name: "Limbo".into(),
+                kind: "limbo".into(),
+            });
+        let out = run_create(&fake, &["X"]).unwrap();
+        assert!(out.contains(" created ["), "{out}");
     }
 }

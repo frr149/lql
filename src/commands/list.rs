@@ -176,12 +176,14 @@ pub(crate) fn apply_canceled_since(
 ) -> Result<(), String> {
     // An explicit --state would be overwritten: refuse instead of dropping it.
     if explicit_state {
-        return Err("--canceled-since already filters by state canceled; drop --state".into());
+        return Err(
+            "--canceled-since already filters by state (canceled, duplicate); drop --state".into(),
+        );
     }
     let date = chrono::NaiveDate::parse_from_str(since, "%Y-%m-%d")
         .map_err(|_| format!("--canceled-since expects YYYY-MM-DD, got \"{since}\""))?;
     filter["canceledAt"] = serde_json::json!({"gte": format!("{date}T00:00:00.000Z")});
-    filter["state"] = serde_json::json!({"type": {"in": ["canceled"]}});
+    filter["state"] = serde_json::json!({"type": {"in": ["canceled", "duplicate"]}});
     Ok(())
 }
 
@@ -265,5 +267,34 @@ mod tests {
             .map(|i| i["identifier"].as_str().unwrap())
             .collect();
         assert_eq!(keys, ["XA-1", "XA-3", "XA-2"]);
+    }
+
+    // Duplicate has its own type since 28-nov and Linear sets canceledAt on it:
+    // --canceled-since still lists it, as it did when Duplicate was `canceled`.
+    #[test]
+    fn test_canceled_since_includes_duplicates() {
+        use crate::client::GraphQLClient;
+        let fake = crate::fake_linear::FakeLinear::new();
+        let dup = fake.add_issue("dup", None, 0.0);
+        {
+            let mut s = fake.state.borrow_mut();
+            s.issues[0].state = "state-XA-duplicate".into();
+            s.issues[0].canceled_at = Some("2026-11-27T10:00:00.000Z".into());
+        }
+        let mut filter = serde_json::json!({});
+        apply_canceled_since(&mut filter, "2026-11-01", false).unwrap();
+        let data = fake
+            .query(
+                crate::queries::ISSUES_QUERY,
+                serde_json::json!({"filter": filter, "first": 50}),
+            )
+            .unwrap();
+        let keys: Vec<&str> = data["issues"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["identifier"].as_str().unwrap())
+            .collect();
+        assert_eq!(keys, [dup.as_str()]);
     }
 }

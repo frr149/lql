@@ -40,7 +40,7 @@ mod tests {
         let fake = FakeLinear::new();
         let out = states_output(&fake, "XA", false).unwrap();
         assert!(out.starts_with("[6]{name,type}:"), "{out}");
-        assert!(out.contains("Duplicate,canceled"), "{out}");
+        assert!(out.contains("Duplicate,duplicate"), "{out}");
         assert!(states_output(&fake, "NOPE", false).is_err());
     }
 }

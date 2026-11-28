@@ -320,6 +320,42 @@ mod tests {
         );
     }
 
+    // V8a with the real shape (28-nov): Canceled and Duplicate are distinct
+    // types. Neither the name nor the category "canceled" may reach Duplicate,
+    // and a state of an unknown type resolves by its name only.
+    #[test]
+    fn test_canceled_never_resolves_to_duplicate() {
+        use crate::client::LinearMeta;
+        use std::collections::HashMap;
+        let fake = FakeLinear::new();
+        fake.state.borrow_mut().teams[0]
+            .states
+            .push(crate::fake_linear::FakeState {
+                id: "state-XA-limbo".into(),
+                name: "Limbo".into(),
+                kind: "limbo".into(),
+            });
+        let meta = LinearMeta::fetch(&fake).unwrap();
+        let team = meta.find_team("XA").unwrap();
+        let aliases: HashMap<String, String> = HashMap::from([
+            ("Canceled".into(), "canceled".into()),
+            ("Cancelled".into(), "canceled".into()),
+        ]);
+        let resolve = |input: &str| {
+            meta.find_state_for_mutation(team, input, &aliases)
+                .map(|s| s.id.clone())
+        };
+        for input in ["Canceled", "canceled", "Cancelled", "CANCELED"] {
+            assert_eq!(resolve(input).unwrap(), "state-XA-canceled", "{input}");
+        }
+        for input in ["Duplicate", "duplicate"] {
+            assert_eq!(resolve(input).unwrap(), "state-XA-duplicate", "{input}");
+        }
+        assert_eq!(resolve("Limbo").unwrap(), "state-XA-limbo");
+        assert!(resolve("limbo-category").is_err());
+        assert!(resolve("unknown").is_err());
+    }
+
     // ERR-54: issue encontrada exitosamente
     #[test]
     fn test_find_issue_success() {
