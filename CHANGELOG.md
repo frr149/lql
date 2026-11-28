@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.0](https://github.com/frr149/lql/releases/tag/v1.10.0) - 2026-11-28
+
+### Added
+
+- `lql epic lint`: problems in the names and structure of every epic, checked
+  without interpretation; exit 1 if there is any, `--json` for one problem per line.
+  Kinds: `duplicate-name` (equal ignoring case, not accents, as Linear's name lookup),
+  `blank-name` (empty, whitespace or the slug), `no-project` (open, without project),
+  `unnamed-project`, `no-issues` (open, has projects, no issues) and `retired-but-open`
+  (title starts with `[CONSOLIDADO` / `[SUSTITUIDO` or ends with `no usar`, and the
+  epic is neither completed nor canceled).
+
+### Fixed
+
+- `lql epic list --json` reported `issues: 0` for every epic. The counts now come from
+  a few root-level pages of issues for the whole workspace, not one request per epic.
+- An epic name with a `/` (`lql epic view "A/B testing"`) was rejected as an invalid
+  reference. Only `://` or `/initiative/` make a URL; any other `/` is part of the name.
+
 ## [1.9.2](https://github.com/frr149/lql/releases/tag/v1.9.2) - 2026-11-28
 
 ### Added
