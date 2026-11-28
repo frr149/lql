@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0](https://github.com/frr149/lql/releases/tag/v1.9.0) - 2026-11-28
+
+Epic order (Linear's manual `sortOrder`) and the gaps that made agents fall back to `lql raw`.
+Design: `docs/plans/epic-order-and-raw-gaps-prd.md`.
+
+### Added
+
+- `lql epic view` lists issues in Linear's manual order with a `#` position column; the long body only with `--body`; `--relations` adds `blocked_by`/`blocks` columns and lists order violations.
+- `lql epic move <EPIC> <ID>... --first|--last|--after <ID>|--before <ID>`: idempotent, prints the order read back.
+- `lql epic check <EPIC>`: exit 1 when a blocked issue sits above its blocker, with the `epic move` commands that fix it.
+- `create`, `epic add` and `update --project` place the issue (default: at the end) and confirm the real position (text and `--json`).
+- `lql list --sort manual`; `--canceled-since <DATE>`.
+- `lql view` shows both directions of every relation (`Blocks`, `Blocked by`, `Duplicate of`, …).
+- `lql relate A duplicate-of B`; `lql update --due none`; `lql epic update --status`; `lql states`; `lql attach`; `lql history`.
+- `lql raw` prints (stderr) the command that covers the query, and logs only its shape to `~/.local/share/lql/raw.jsonl`.
+
+### Changed
+
+- `lql update` reports the fields that changed, read from Linear's response (no more `Backlog → Backlog` for a title change).
+- An unknown `--sort` value, relation type or workflow state type now fails loudly instead of being ignored.
+- Relation, order and placement warnings after a successful write go to stderr and never fail the command.
+
+### Fixed
+
+- `epic update` / `project update` no longer read stdin implicitly (it blocked on an open pipe and could replace the body); use `--description-file -`.
+- Issue lookups now select `project.id`; `epic add` no longer re-assigns and moves an issue that is already in the epic.
+
 ## [1.8.0](https://github.com/frr149/lql/releases/tag/v1.8.0) - 2026-07-23
 
 ### Added
