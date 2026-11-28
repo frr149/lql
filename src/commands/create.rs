@@ -674,6 +674,27 @@ mod tests {
         assert!(out.contains(&format!("{a}: project \"E\": position 3/3 (last; after {b})")), "{out}");
     }
 
+    // Review finding (improve #1): `epic add` of an issue already in the epic
+    // must not move it (the query lacked project.id, so it never matched).
+    #[test]
+    fn test_epic_add_already_assigned_is_not_moved() {
+        let fake = FakeLinear::new();
+        let (epic, p) = fake.add_epic("E");
+        let a = fake.add_issue("a", Some(&p), 0.0);
+        let b = fake.add_issue("b", Some(&p), 1.0);
+        let opts = match Cli::try_parse_from(["lql", "epic", "add", &epic, &a]).unwrap().command {
+            Command::Epic(e) => match e.action {
+                crate::cli::EpicAction::Add(o) => o,
+                _ => unreachable!(),
+            },
+            _ => unreachable!(),
+        };
+        let out = crate::commands::epic::add_output(&fake, &opts).unwrap();
+        assert_eq!(fake.order_of(&p), [a.clone(), b]);
+        assert!(out.contains(&format!("Already assigned: {a}")) && out.contains("assigned 0 issues"), "{out}");
+        assert_eq!(fake.mutation_count(), 0);
+    }
+
     use proptest::prelude::*;
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(16))]

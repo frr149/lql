@@ -510,33 +510,114 @@ impl GraphQLClient for FakeLinear {
             self.mutations_done.set(self.mutations_done.get() + 1);
         }
         let data = self.handle(&root, &variables)?;
-        Ok(prune_to_selection(data, &selected_names(query)))
+        Ok(prune_to_selection(data, &selection_tree(query)))
     }
 }
 
-/// Field names mentioned in a GraphQL document.
-fn selected_names(query: &str) -> std::collections::HashSet<String> {
-    query
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|t| !t.is_empty())
-        .map(str::to_string)
-        .collect()
+/// The selection set of a GraphQL document as a tree: field name → its own
+/// selection (aliases resolved to the field, arguments and literals skipped).
+#[derive(Debug, Default, Clone)]
+pub struct Selection(std::collections::HashMap<String, Selection>);
+
+pub fn selection_tree(query: &str) -> Selection {
+    // Tokens: names and the punctuation that shapes the tree.
+    let cs: Vec<char> = query.chars().collect();
+    let mut toks: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i];
+        if c == '"' {
+            i += 1;
+            while i < cs.len() && cs[i] != '"' {
+                if cs[i] == '\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == '_' {
+            let st = i;
+            while i < cs.len() && (cs[i].is_ascii_alphanumeric() || cs[i] == '_') {
+                i += 1;
+            }
+            toks.push(cs[st..i].iter().collect());
+            continue;
+        }
+        if "{}():".contains(c) {
+            toks.push(c.to_string());
+        }
+        i += 1;
+    }
+    // Skip everything up to the first '{' (operation name, variables).
+    let start = toks.iter().position(|t| t == "{").map_or(toks.len(), |p| p + 1);
+    let mut pos = start;
+    parse_selection(&toks, &mut pos)
 }
 
-/// Like Linear, return only the fields the query selected: a field lql did
-/// not ask for (e.g. `inverseRelations`) is absent from the response.
-fn prune_to_selection(v: Value, names: &std::collections::HashSet<String>) -> Value {
+fn parse_selection(toks: &[String], pos: &mut usize) -> Selection {
+    let mut sel = Selection::default();
+    let mut last: Option<String> = None;
+    while *pos < toks.len() {
+        let t = toks[*pos].clone();
+        *pos += 1;
+        match t.as_str() {
+            "}" => break,
+            "{" => {
+                let child = parse_selection(toks, pos);
+                if let Some(name) = &last {
+                    let entry = sel.0.entry(name.clone()).or_default();
+                    entry.0.extend(child.0);
+                }
+            }
+            "(" => {
+                let mut depth = 1;
+                while *pos < toks.len() && depth > 0 {
+                    match toks[*pos].as_str() {
+                        "(" => depth += 1,
+                        ")" => depth -= 1,
+                        _ => {}
+                    }
+                    *pos += 1;
+                }
+            }
+            ":" | ")" => {}
+            name => {
+                // `alias: field` → the field name is the next token.
+                if toks.get(*pos).map(String::as_str) == Some(":") {
+                    *pos += 1;
+                    continue;
+                }
+                sel.0.entry(name.to_string()).or_default();
+                last = Some(name.to_string());
+            }
+        }
+    }
+    sel
+}
+
+/// Like Linear, return exactly the selected fields, path by path: a field
+/// lql did not ask for (e.g. `project.id` when only `project { name }` was
+/// selected) is absent from the response.
+fn prune_to_selection(v: Value, sel: &Selection) -> Value {
     match v {
         Value::Object(map) => Value::Object(
             map.into_iter()
-                .filter(|(k, _)| names.contains(k))
-                .map(|(k, v)| (k, prune_to_selection(v, names)))
+                .filter_map(|(k, v)| sel.0.get(&k).map(|child| (k, prune_child(v, child))))
                 .collect(),
         ),
-        Value::Array(items) => Value::Array(
-            items.into_iter().map(|i| prune_to_selection(i, names)).collect(),
-        ),
+        Value::Array(items) => Value::Array(items.into_iter().map(|i| prune_to_selection(i, sel)).collect()),
         other => other,
+    }
+}
+
+fn prune_child(v: Value, sel: &Selection) -> Value {
+    if sel.0.is_empty() {
+        // A leaf selection: scalars pass; objects would be a GraphQL error.
+        v
+    } else {
+        prune_to_selection(v, sel)
     }
 }
 
@@ -1170,6 +1251,20 @@ mod tests {
         fake.query(q::UPDATE_MUTATION, json!({"id": uuid, "input": {"projectId": p}}))
             .unwrap();
         assert_eq!(fake.sort_order_of(&k), -75503.0);
+    }
+
+    #[test]
+    fn test_fake_prunes_by_path_like_linear() {
+        // Review finding: `project { name }` must not return `project.id`
+        // just because `id` is selected elsewhere in the query.
+        let q = "query Q($filter: IssueFilter) { issues(filter: $filter, first: 1) { nodes { id identifier project { name } } } }";
+        let data = json!({"issues": {"nodes": [{"id": "u", "identifier": "XA-1", "title": "t", "project": {"id": "p", "name": "P"}}]}});
+        let pruned = prune_to_selection(data, &selection_tree(q));
+        let node = &pruned["issues"]["nodes"][0];
+        assert_eq!(node["project"]["name"], "P");
+        assert!(node["project"].get("id").is_none(), "{node}");
+        assert!(node.get("title").is_none(), "{node}");
+        assert!(node.get("id").is_some());
     }
 
     #[test]

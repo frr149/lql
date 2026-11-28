@@ -331,6 +331,7 @@ query IssueByIdentifier($filter: IssueFilter) {
         }
       }
       project {
+        id
         name
       }
       team {
