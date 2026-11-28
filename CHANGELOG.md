@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.1](https://github.com/frr149/lql/releases/tag/v1.10.1) - 2026-11-28
+
+### Fixed
+
+- Every command that loads the teams (`create`, `update`, `states`…) failed with
+  "Unknown workflow state type from Linear: duplicate": Linear now gives the
+  Duplicate state its own type. `duplicate` is a closed state like `canceled`;
+  `list --canceled-since` includes it, and `--state Canceled` never resolves to it.
+- A workflow state type unknown to lql is no longer fatal: the state is kept,
+  reachable only by its exact name, and lql prints a warning.
+
 ## [1.10.0](https://github.com/frr149/lql/releases/tag/v1.10.0) - 2026-11-28
 
 ### Added
