@@ -1,0 +1,19 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "e6d86e5b67284263f6ac62d3d997e0bc505d3018f85870dda7c5347eb6415307"
+  },
+  "payload": {
+    "case": 22,
+    "date": "2026-11-28",
+    "needs": [
+      "epic_order",
+      "relations"
+    ],
+    "queries": [
+      "{ projects(filter:{name:{eq:\"literal-2\"}}){ nodes { issues(first:50){ nodes { identifier sortOrder title state{name} relations{nodes{type relatedIssue{identifier}}} inverseRelations{nodes{type issue{identifier}}} } } } } }"
+    ],
+    "response": null,
+    "error": "Query too complex"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "8140476f49fb3e4c56fb76b9ff180ec3e2d23352176e1cb18e38bb84c111453f"
+  },
+  "payload": {
+    "case": 16,
+    "date": "2026-11-27",
+    "needs": [
+      "attach"
+    ],
+    "queries": [
+      "mutation { attachmentCreate(input: { issueId: \"00000000-0000-4000-8000-000000000026\", title: \"literal-8\", subtitle: \"literal-9\", url: \"literal-10\" }) { success attachment { id url } } }"
+    ],
+    "response": {
+      "attachmentCreate": {
+        "success": true,
+        "attachment": {
+          "id": "00000000-0000-4000-8000-000000000027",
+          "url": "https://linear.example/x/2"
+        }
+      }
+    },
+    "error": null
+  }
+}

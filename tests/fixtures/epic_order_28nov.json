@@ -1,0 +1,713 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "95762f2ab603dc473c965983a94901979ab23755c8e438c99a6c4a1a9a75ac6b"
+  },
+  "payload": {
+    "case": "literal-1",
+    "date": "2026-11-28",
+    "needs": [
+      "epic_order",
+      "relations"
+    ],
+    "queries": [],
+    "error": null,
+    "response": {
+      "issues": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+        },
+        "nodes": [
+          {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "identifier": "XA-1",
+            "title": "Issue A",
+            "sortOrder": -167652,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-2"
+                  }
+                },
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-3"
+                  }
+                },
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-4"
+                  }
+                },
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-5"
+                  }
+                }
+              ]
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "blocks",
+                  "issue": {
+                    "identifier": "XA-6"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "identifier": "XA-2",
+            "title": "Issue B",
+            "sortOrder": -166691,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "blocks",
+                  "relatedIssue": {
+                    "identifier": "XA-7"
+                  }
+                },
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-5"
+                  }
+                }
+              ]
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "related",
+                  "issue": {
+                    "identifier": "XA-1"
+                  }
+                },
+                {
+                  "type": "related",
+                  "issue": {
+                    "identifier": "XA-3"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000003",
+            "identifier": "XA-8",
+            "title": "Issue C",
+            "sortOrder": -165781,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-9"
+                  }
+                },
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-10"
+                  }
+                },
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-11"
+                  }
+                }
+              ]
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "identifier": "XA-9",
+            "title": "Issue D",
+            "sortOrder": -164759,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-10"
+                  }
+                }
+              ]
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "related",
+                  "issue": {
+                    "identifier": "XA-8"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000005",
+            "identifier": "XA-10",
+            "title": "Issue E",
+            "sortOrder": -163778,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-11"
+                  }
+                },
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-12"
+                  }
+                },
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-13"
+                  }
+                }
+              ]
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "blocks",
+                  "issue": {
+                    "identifier": "XA-6"
+                  }
+                },
+                {
+                  "type": "related",
+                  "issue": {
+                    "identifier": "XA-9"
+                  }
+                },
+                {
+                  "type": "related",
+                  "issue": {
+                    "identifier": "XA-8"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "identifier": "XA-13",
+            "title": "Issue F",
+            "sortOrder": -162849,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-14"
+                  }
+                }
+              ]
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "blocks",
+                  "issue": {
+                    "identifier": "XA-6"
+                  }
+                },
+                {
+                  "type": "blocks",
+                  "issue": {
+                    "identifier": "XA-12"
+                  }
+                },
+                {
+                  "type": "related",
+                  "issue": {
+                    "identifier": "XA-10"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000007",
+            "identifier": "XA-4",
+            "title": "Issue G",
+            "sortOrder": -161838,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "related",
+                  "issue": {
+                    "identifier": "XA-1"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000008",
+            "identifier": "XA-11",
+            "title": "Issue H",
+            "sortOrder": -160930,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "related",
+                  "issue": {
+                    "identifier": "XA-10"
+                  }
+                },
+                {
+                  "type": "related",
+                  "issue": {
+                    "identifier": "XA-8"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000009",
+            "identifier": "XA-15",
+            "title": "Issue I",
+            "sortOrder": -160000,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000010",
+            "identifier": "XA-6",
+            "title": "Issue J",
+            "sortOrder": -159000,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "blocks",
+                  "relatedIssue": {
+                    "identifier": "XA-1"
+                  }
+                },
+                {
+                  "type": "blocks",
+                  "relatedIssue": {
+                    "identifier": "XA-10"
+                  }
+                },
+                {
+                  "type": "blocks",
+                  "relatedIssue": {
+                    "identifier": "XA-13"
+                  }
+                },
+                {
+                  "type": "blocks",
+                  "relatedIssue": {
+                    "identifier": "XA-16"
+                  }
+                },
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-17"
+                  }
+                },
+                {
+                  "type": "blocks",
+                  "relatedIssue": {
+                    "identifier": "XA-18"
+                  }
+                }
+              ]
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "related",
+                  "issue": {
+                    "identifier": "XA-12"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "identifier": "XA-16",
+            "title": "Issue K",
+            "sortOrder": -158500,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "blocks",
+                  "issue": {
+                    "identifier": "XA-6"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000012",
+            "identifier": "XA-18",
+            "title": "Issue L",
+            "sortOrder": -158000,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-17"
+                  }
+                }
+              ]
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "blocks",
+                  "issue": {
+                    "identifier": "XA-6"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000013",
+            "identifier": "XA-19",
+            "title": "Issue M",
+            "sortOrder": -157000,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "blocks",
+                  "relatedIssue": {
+                    "identifier": "XA-12"
+                  }
+                }
+              ]
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000014",
+            "identifier": "XA-12",
+            "title": "Issue N",
+            "sortOrder": -156000,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "blocks",
+                  "relatedIssue": {
+                    "identifier": "XA-13"
+                  }
+                },
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-6"
+                  }
+                }
+              ]
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "blocks",
+                  "issue": {
+                    "identifier": "XA-19"
+                  }
+                },
+                {
+                  "type": "related",
+                  "issue": {
+                    "identifier": "XA-10"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000015",
+            "identifier": "XA-20",
+            "title": "Issue O",
+            "sortOrder": -155000,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": []
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000016",
+            "identifier": "XA-3",
+            "title": "Issue P",
+            "sortOrder": -133696,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-2"
+                  }
+                }
+              ]
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "related",
+                  "issue": {
+                    "identifier": "XA-1"
+                  }
+                },
+                {
+                  "type": "related",
+                  "issue": {
+                    "identifier": "XA-5"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000017",
+            "identifier": "XA-5",
+            "title": "Issue Q",
+            "sortOrder": -75503,
+            "state": {
+              "name": "Name 1",
+              "type": "backlog"
+            },
+            "relations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "related",
+                  "relatedIssue": {
+                    "identifier": "XA-3"
+                  }
+                }
+              ]
+            },
+            "inverseRelations": {
+              "pageInfo": {
+                "hasNextPage": false
+              },
+              "nodes": [
+                {
+                  "type": "related",
+                  "issue": {
+                    "identifier": "XA-2"
+                  }
+                },
+                {
+                  "type": "related",
+                  "issue": {
+                    "identifier": "XA-1"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -3,6 +3,9 @@ pub mod cli;
 pub mod client;
 pub mod commands;
 pub mod config;
+pub mod domain;
+#[cfg(test)]
+pub mod fixtures;
 pub mod format;
 pub mod middleware;
 pub mod queries;

@@ -1,0 +1,35 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "b5741e768f869eb89e2f4801362e92242279edc7ecd3cb02852245bab088c6fd"
+  },
+  "payload": {
+    "case": 8,
+    "date": "2026-11-16",
+    "needs": [
+      "field_lookup"
+    ],
+    "queries": [
+      "query { issue(id: \"XB-21\") { dueDate state { name } comments { nodes { createdAt } } } }"
+    ],
+    "response": {
+      "issue": {
+        "dueDate": "2026-12-02",
+        "state": {
+          "name": "Name 2"
+        },
+        "comments": {
+          "nodes": [
+            {
+              "createdAt": "2026-11-16T13:57:18.790Z"
+            },
+            {
+              "createdAt": "2026-11-16T13:22:22.487Z"
+            }
+          ]
+        }
+      }
+    },
+    "error": null
+  }
+}

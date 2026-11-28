@@ -1,0 +1,20 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "5cd868e39d2dd4be6651e1708dd3f349ff578a653070f3317d77da925a3f9055"
+  },
+  "payload": {
+    "case": 17,
+    "date": "2026-11-27",
+    "needs": [
+      "team_states",
+      "field_lookup"
+    ],
+    "queries": [
+      "query { team(id: \"literal-11\") { states { nodes { name type } } } }",
+      "query { issue(id: \"XA-3\") { description dueDate priority } }"
+    ],
+    "response": null,
+    "error": null
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "39ec85d64c5d78805cba8532fa5c4aeb84cc9284834025ab42ca8455368fbf4f"
+  },
+  "payload": {
+    "case": 15,
+    "date": "2026-11-27",
+    "needs": [
+      "attach"
+    ],
+    "queries": [
+      "mutation { fileUpload(contentType: \"application/pdf\", filename: \"literal-7\", size: $SIZE) { success uploadFile { uploadUrl assetUrl headers { key value } } } }"
+    ],
+    "response": null,
+    "error": null
+  }
+}

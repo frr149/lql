@@ -1,0 +1,26 @@
+{
+  "seal": {
+    "anonymizer": 1,
+    "sha256": "fd73a69f7e6e8a4026b441b02b92f1cb479684bbd5666d7faaa5e790ce841b1b"
+  },
+  "payload": {
+    "case": 14,
+    "date": "2026-11-26",
+    "needs": [
+      "reposition",
+      "field_lookup",
+      "epic_order"
+    ],
+    "queries": [
+      "{ issue(id: \"XA-16\") { id } }",
+      "mutation { issueUpdate(id: \"literal-6\", input: {sortOrder: -158500}) { success } }",
+      "{ issues(filter: {project: {name: {eq: \"literal-2\"}}}) { nodes { identifier sortOrder } } }"
+    ],
+    "response": {
+      "issueUpdate": {
+        "success": true
+      }
+    },
+    "error": null
+  }
+}
