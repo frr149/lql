@@ -123,7 +123,7 @@ pub fn run(config: &Config, opts: &ListOpts) -> Result<(), String> {
     }
 
     if let Some(ref since) = opts.canceled_since {
-        apply_canceled_since(&mut filter, since)?;
+        apply_canceled_since(&mut filter, since, opts.state.is_some())?;
     }
 
     let limit = if opts.all {
@@ -169,7 +169,15 @@ pub fn run(config: &Config, opts: &ListOpts) -> Result<(), String> {
 
 /// `--canceled-since DATE`: canceled (or duplicate) issues canceled on or
 /// after that day. Replaces the state filter, which would hide them.
-pub(crate) fn apply_canceled_since(filter: &mut serde_json::Value, since: &str) -> Result<(), String> {
+pub(crate) fn apply_canceled_since(
+    filter: &mut serde_json::Value,
+    since: &str,
+    explicit_state: bool,
+) -> Result<(), String> {
+    // An explicit --state would be overwritten: refuse instead of dropping it.
+    if explicit_state {
+        return Err("--canceled-since already filters by state canceled; drop --state".into());
+    }
     let date = chrono::NaiveDate::parse_from_str(since, "%Y-%m-%d")
         .map_err(|_| format!("--canceled-since expects YYYY-MM-DD, got \"{since}\""))?;
     filter["canceledAt"] = serde_json::json!({"gte": format!("{date}T00:00:00.000Z")});
@@ -214,12 +222,13 @@ mod tests {
             }
         }
         let mut filter = serde_json::json!({"state": {"type": {"in": ["backlog"]}}});
-        apply_canceled_since(&mut filter, "2026-11-01").unwrap();
+        apply_canceled_since(&mut filter, "2026-11-01", false).unwrap();
         let data = fake.query(crate::queries::ISSUES_QUERY, serde_json::json!({"filter": filter, "first": 50})).unwrap();
         let keys: Vec<&str> = data["issues"]["nodes"].as_array().unwrap().iter().map(|n| n["identifier"].as_str().unwrap()).collect();
         assert_eq!(keys, [new.as_str()]);
         let _ = (old, open);
-        assert!(apply_canceled_since(&mut filter, "yesterday").is_err());
+        assert!(apply_canceled_since(&mut filter, "yesterday", false).is_err());
+        assert!(apply_canceled_since(&mut filter, "2026-11-01", true).unwrap_err().contains("drop --state"));
     }
 
     #[test]

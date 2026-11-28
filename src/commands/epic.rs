@@ -34,8 +34,9 @@ pub fn run(config: &Config, opts: &EpicOpts) -> Result<(), String> {
 }
 
 /// `lql epic check`: the report and whether the order is consistent.
-pub(crate) fn check_output(client: &dyn GraphQLClient, epic_ref: &str) -> Result<(String, bool), String> {
+pub(crate) fn check_output(client: &dyn GraphQLClient, epic_ref: &crate::domain::ids::EpicRef) -> Result<(String, bool), String> {
     let epic = find_epic_by_ref(client, epic_ref)?;
+    let epic_ref = &epic_ref.to_string();
     let project = epic_project(&epic, epic_ref)?;
     let order = crate::order::read_order(client, &project)?;
     let edges = project_block_edges(client, &project)?;
@@ -89,6 +90,7 @@ pub(crate) fn order_warnings(
     client: &dyn GraphQLClient,
     project: &crate::domain::ids::ProjectRef,
     keys: &[crate::domain::ids::IssueKey],
+    epic: Option<&str>,
 ) -> Result<Vec<String>, String> {
     use crate::order::{OrderCheck, check_order, read_order};
     let edges: Vec<_> = project_block_edges(client, project)?
@@ -103,9 +105,17 @@ pub(crate) fn order_warnings(
         OrderCheck::Consistent { .. } => Vec::new(),
         OrderCheck::Violated(vs) => vs
             .iter()
-            .map(|v| format!("{}. Fix: {}", v.line(), v.fix().command("<EPIC>")))
+            .map(|v| fix_line(v, epic))
             .collect(),
     })
+}
+
+/// `<violation>. Fix: lql epic move …`, with the real epic when it is known.
+pub(crate) fn fix_line(v: &crate::order::OrderViolation, epic: Option<&str>) -> String {
+    match epic {
+        Some(e) => format!("{}. Fix: {}", v.line(), v.fix().command(e)),
+        None => format!("{}. Fix: {} (find <EPIC> with lql epic list)", v.line(), v.fix().command("<EPIC>")),
+    }
 }
 
 /// The single backing project of an epic, as a typed reference.
@@ -125,7 +135,7 @@ pub(crate) fn move_output(client: &dyn GraphQLClient, opts: &crate::cli::EpicMov
     let block = MoveBlock::new(opts.issue_ids.clone())?;
     let req = MoveRequest::new(block, opts.position.target()).map_err(|e| e.to_string())?;
     let epic = find_epic_by_ref(client, &opts.epic_id)?;
-    let project = epic_project(&epic, &opts.epic_id)?;
+    let project = epic_project(&epic, &opts.epic_id.to_string())?;
     let (plan, back) = move_in_project(client, &project, &req)?;
     let mut lines = Vec::new();
     for key in req.block().keys() {
@@ -312,7 +322,7 @@ pub(crate) fn view_output(client: &dyn GraphQLClient, opts: &EpicViewOpts) -> Re
     } else {
         let mut out = format::format_epic_view(&epic, opts.body);
         if opts.relations
-            && let Ok(project) = epic_project(&epic, &opts.epic_id)
+            && let Ok(project) = epic_project(&epic, &opts.epic_id.to_string())
         {
             // Reuses what was already read: no extra request.
             let nodes = epic["projects"]["nodes"][0]["issues"]["nodes"].as_array().cloned().unwrap_or_default();
@@ -328,7 +338,7 @@ pub(crate) fn view_output(client: &dyn GraphQLClient, opts: &EpicViewOpts) -> Re
                     }
                 }
             }
-            let (check, consistent) = render_check(&order, &edges, &opts.epic_id);
+            let (check, consistent) = render_check(&order, &edges, &opts.epic_id.to_string());
             if !consistent {
                 out.push('\n');
                 out.push_str(&check);
@@ -341,11 +351,15 @@ pub(crate) fn view_output(client: &dyn GraphQLClient, opts: &EpicViewOpts) -> Re
 fn run_add(config: &Config, opts: &EpicAddOpts) -> Result<(), String> {
     let client = Client::new(&config.auth)?;
     println!("{}", add_output(&client, opts)?);
-    let epic = find_epic_by_ref(&client, &opts.epic_id)?;
-    if let Ok(project) = epic_project(&epic, &opts.epic_id) {
-        for w in order_warnings(&client, &project, &opts.issue_ids)? {
-            crate::print_warning(&w, crate::cli::machine_mode());
-        }
+    // Advisory, after a successful write: a failure here is a warning, never
+    // a failed command (an agent would retry the write).
+    let mode = crate::cli::machine_mode();
+    let warnings = find_epic_by_ref(&client, &opts.epic_id)
+        .and_then(|epic| epic_project(&epic, &opts.epic_id.to_string()))
+        .and_then(|project| order_warnings(&client, &project, &opts.issue_ids, Some(&opts.epic_id.to_string())));
+    match warnings {
+        Ok(ws) => ws.iter().for_each(|w| crate::print_warning(w, mode)),
+        Err(e) => crate::print_warning(&format!("could not check the order: {e}"), mode),
     }
     Ok(())
 }
@@ -357,10 +371,11 @@ pub(crate) fn add_output(client: &dyn GraphQLClient, opts: &EpicAddOpts) -> Resu
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or("Epic has no id")?;
+    let epic_ref_text = opts.epic_id.to_string();
     let epic_slug = epic
         .get("slugId")
         .and_then(|v| v.as_str())
-        .unwrap_or(&opts.epic_id);
+        .unwrap_or(&epic_ref_text);
     let epic_name = epic.get("name").and_then(|v| v.as_str()).unwrap_or("Epic");
 
     let mut issues = Vec::new();
@@ -516,10 +531,11 @@ pub(crate) fn update_output(client: &dyn GraphQLClient, opts: &EpicUpdateOpts) -
         .and_then(|v| v.as_str())
         .ok_or("Epic has no id")?
         .to_string();
+    let epic_ref_text = opts.epic_id.to_string();
     let epic_slug = epic
         .get("slugId")
         .and_then(|v| v.as_str())
-        .unwrap_or(&opts.epic_id)
+        .unwrap_or(&epic_ref_text)
         .to_string();
 
     // Per scope decision: do not silently auto-create a backing project. The
@@ -530,7 +546,9 @@ pub(crate) fn update_output(client: &dyn GraphQLClient, opts: &EpicUpdateOpts) -
     let updated_initiative =
         run_initiative_update(client, &epic_id, &inputs.initiative, &epic_slug)?;
     let updated_project = if inputs.project.as_object().is_some_and(|o| !o.is_empty()) {
-        run_project_update(client, &project_id, &inputs.project)?
+        run_project_update(client, &project_id, &inputs.project).map_err(|e| {
+            format!("epic {epic_slug} updated ({}), but its backing project was not: {e}", inputs.fields.join(", "))
+        })?
     } else {
         Value::Null
     };
@@ -577,10 +595,11 @@ fn run_comment(config: &Config, opts: &EpicCommentOpts) -> Result<(), String> {
         .and_then(|v| v.as_str())
         .ok_or("Epic has no id")?
         .to_string();
+    let epic_ref_text = opts.epic_id.to_string();
     let epic_slug = epic
         .get("slugId")
         .and_then(|v| v.as_str())
-        .unwrap_or(&opts.epic_id)
+        .unwrap_or(&epic_ref_text)
         .to_string();
 
     let project_id = resolve_single_backing_project_id(&epic, &epic_slug)?;
@@ -829,16 +848,19 @@ pub(crate) fn validate_target_date(date: &str) -> Result<(), String> {
 /// Error". So the `id` branch is only added when the ref actually looks like a
 /// UUID. Extracted as a pure function so this PR #12 regression is guarded by a
 /// network-free unit test (TOOL-128), not only by the live `epic` smoke test.
-fn build_epic_ref_filter(epic_ref: &str) -> Value {
-    let normalized = normalize_epic_ref(epic_ref);
-    let mut or_conditions = vec![serde_json::json!({"slugId": {"eq": normalized}})];
-    if crate::domain::ids::looks_like_uuid(&normalized) {
-        or_conditions.push(serde_json::json!({"id": {"eq": normalized}}));
-    }
+fn build_epic_ref_filter(epic_ref: &crate::domain::ids::EpicRef) -> Value {
+    use crate::domain::ids::EpicRef;
+    let or_conditions = match epic_ref {
+        EpicRef::Slug(slug) => vec![serde_json::json!({"slugId": {"eq": slug.as_str()}})],
+        EpicRef::Id(id) => vec![
+            serde_json::json!({"slugId": {"eq": id.as_str()}}),
+            serde_json::json!({"id": {"eq": id.as_str()}}),
+        ],
+    };
     serde_json::json!({ "or": or_conditions })
 }
 
-fn find_epic_by_ref(client: &dyn GraphQLClient, epic_ref: &str) -> Result<Value, String> {
+fn find_epic_by_ref(client: &dyn GraphQLClient, epic_ref: &crate::domain::ids::EpicRef) -> Result<Value, String> {
     let filter = build_epic_ref_filter(epic_ref);
 
     let data = client.query(
@@ -911,25 +933,20 @@ fn attach_epic_issues(client: &dyn GraphQLClient, epic: &mut Value) -> Result<()
         let Some(project_id) = project.get("id").and_then(|v| v.as_str()).map(str::to_string) else {
             continue;
         };
-        // Manual order (PRD D1): ascending sortOrder, all pages.
-        let mut nodes = crate::order::fetch_project_nodes(client, &project_id)?;
-        for (i, node) in nodes.iter_mut().enumerate() {
-            node["position"] = serde_json::json!(i + 1);
-            node["sort_order"] = node["sortOrder"].clone();
-        }
-        project["issues"] = serde_json::json!({ "nodes": nodes });
+        // Manual order (PRD D1), ranked by the single ProjectOrder: a node
+        // without a finite sortOrder fails loud instead of being placed.
+        let nodes = crate::order::fetch_project_nodes(client, &project_id)?;
+        let project_ref = crate::domain::ids::ProjectRef {
+            id: crate::domain::ids::ProjectId::from_linear(project_id.clone()),
+            name: project.get("name").and_then(|v| v.as_str()).unwrap_or("project").to_string(),
+        };
+        let order = crate::order::ProjectOrder::from_nodes(project_ref, &nodes)?;
+        project["issues"] = serde_json::json!({ "nodes": order.ranked_nodes(&nodes) });
     }
     Ok(())
 }
 
 
-fn normalize_epic_ref(epic_ref: &str) -> String {
-    let trimmed = epic_ref.trim().trim_end_matches('/');
-    if let Some((_, rest)) = trimmed.split_once("/initiative/") {
-        return rest.split('/').next().unwrap_or(rest).to_string();
-    }
-    trimmed.to_string()
-}
 
 fn resolve_team_ids(meta: &LinearMeta, team_keys: &[String]) -> Result<Vec<String>, String> {
     let mut team_ids = Vec::new();
@@ -1111,25 +1128,12 @@ mod tests {
     use super::*;
     use crate::fake_linear::{Fault, FakeLinear};
 
-    #[test]
-    fn test_normalize_epic_ref_slug_passthrough() {
-        assert_eq!(normalize_epic_ref("pre-locale"), "pre-locale");
-    }
-
-    #[test]
-    fn test_normalize_epic_ref_from_url() {
-        assert_eq!(
-            normalize_epic_ref("https://linear.app/example-org/initiative/pre-locale/some-title"),
-            "pre-locale"
-        );
-    }
-
     // PR #12 regression (TOOL-128), guarded without the network: a slug ref must
     // NOT add the UUID-validated `id` filter, or Linear rejects it with an
     // "Argument Validation Error". Only a real UUID gets the `id` branch.
     #[test]
     fn epic_ref_filter_omits_id_for_slug() {
-        let filter = build_epic_ref_filter("d9994a56fc60");
+        let filter = build_epic_ref_filter(&"d9994a56fc60".parse().unwrap());
         let or = filter["or"].as_array().expect("filter has an `or` array");
         assert_eq!(
             or.len(),
@@ -1145,7 +1149,7 @@ mod tests {
 
     #[test]
     fn epic_ref_filter_includes_id_for_uuid() {
-        let filter = build_epic_ref_filter("bac8bf6d-b199-4a74-91a9-657adeac8ab4");
+        let filter = build_epic_ref_filter(&"bac8bf6d-b199-4a74-91a9-657adeac8ab4".parse().unwrap());
         let or = filter["or"].as_array().expect("filter has an `or` array");
         assert_eq!(or.len(), 2, "a UUID ref queries both slugId and id");
         assert!(or.iter().any(|c| c.get("id").is_some()));
@@ -1154,7 +1158,7 @@ mod tests {
     #[test]
     fn epic_ref_filter_extracts_slug_from_url() {
         let filter =
-            build_epic_ref_filter("https://linear.app/example-org/initiative/pre-locale/title");
+            build_epic_ref_filter(&"https://linear.app/example-org/initiative/pre-locale/title".parse().unwrap());
         let or = filter["or"].as_array().unwrap();
         assert_eq!(or[0]["slugId"]["eq"], "pre-locale");
         assert_eq!(or.len(), 1, "a slug extracted from a URL is not a UUID");
@@ -1230,7 +1234,7 @@ mod tests {
 
     fn view_opts(epic: &str) -> EpicViewOpts {
         EpicViewOpts {
-            epic_id: epic.to_string(),
+            epic_id: epic.parse().unwrap(),
             body: false,
             relations: false,
             json: false,
@@ -1281,6 +1285,17 @@ mod tests {
         opts.body = true;
         let out = view_output(&fake, &opts).unwrap();
         assert!(out.contains("Line 1") && out.contains("Line 2") && out.contains("Line 3"), "{out}");
+    }
+
+    #[test]
+    fn test_epic_view_node_without_sort_order_fails_loud() {
+        let fake = FakeLinear::new();
+        let (epic, _) = fake.add_epic("E");
+        fake.fault("projectOrder", Fault::Respond(serde_json::json!({"issues": {
+            "nodes": [{"id": "u1", "identifier": "XA-1", "title": "a"}],
+            "pageInfo": {"hasNextPage": false, "endCursor": null}}})));
+        let err = view_output(&fake, &view_opts(&epic)).unwrap_err();
+        assert!(err.contains("sortOrder"), "{err}");
     }
 
     #[test]
@@ -1488,7 +1503,7 @@ mod tests {
     #[test]
     fn test_epic_check_fixture_28nov_four_violations() {
         let (fake, epic, _, _) = fixture_epic();
-        let (out, consistent) = check_output(&fake, &epic).unwrap();
+        let (out, consistent) = check_output(&fake, &epic.parse().unwrap()).unwrap();
         assert!(!consistent);
         assert_eq!(out.lines().filter(|l| l.contains("which blocks it")).count(), 4, "{out}");
         // Applying the printed fix makes the epic consistent.
@@ -1496,7 +1511,7 @@ mod tests {
             let args: Vec<&str> = cmd.split_whitespace().skip(4).collect();
             move_output(&fake, &move_opts(&epic, &args)).unwrap();
         }
-        let (out, consistent) = check_output(&fake, &epic).unwrap();
+        let (out, consistent) = check_output(&fake, &epic.parse().unwrap()).unwrap();
         assert!(consistent, "{out}");
     }
 
@@ -1522,7 +1537,8 @@ mod tests {
             id: crate::domain::ids::ProjectId::from_linear(p.clone()),
             name: "E".into(),
         };
-        let w = order_warnings(&fake, &project, &[blocked.parse().unwrap()]).unwrap();
+        let w = order_warnings(&fake, &project, &[blocked.parse().unwrap()], Some("E")).unwrap();
+        assert!(w[0].contains("lql epic move E "), "{w:?}");
         assert_eq!(w.len(), 1, "{w:?}");
         assert!(w[0].contains(&format!("--after {blocker}")), "{w:?}");
     }
@@ -1592,6 +1608,26 @@ mod tests {
     // ===================================================================
 
     #[test]
+    fn test_epic_update_partial_failure_says_what_was_applied() {
+        let fake = FakeLinear::new();
+        let (epic, _) = fake.add_epic("E");
+        fake.fault("projectUpdate", Fault::Error("Linear API server error (500)".into()));
+        let mut opts = empty_update_opts(&epic);
+        opts.status = Some(crate::domain::status::EpicStatus::Completed);
+        let err = update_output(&fake, &opts).unwrap_err();
+        assert!(err.contains("updated (status), but its backing project was not"), "{err}");
+        assert_eq!(fake.state.borrow().initiatives[0].status, "Completed");
+    }
+
+    #[test]
+    fn test_epic_move_partial_failure_reports_progress() {
+        let (fake, epic, _, k) = seeded(4);
+        fake.adverse(|a| a.fail_mutations_after = Some(1));
+        let err = move_output(&fake, &move_opts(&epic, &[&k[2], &k[3], "--first"])).unwrap_err();
+        assert!(err.contains("1/2 moves already applied"), "{err}");
+    }
+
+    #[test]
     fn test_epic_update_status_sets_both_levels() {
         let fake = FakeLinear::new();
         let (epic, p) = fake.add_epic("E");
@@ -1606,7 +1642,7 @@ mod tests {
 
     fn empty_update_opts(epic_id: &str) -> EpicUpdateOpts {
         EpicUpdateOpts {
-            epic_id: epic_id.to_string(),
+            epic_id: epic_id.parse().unwrap(),
             title: None,
             description: None,
             description_file: None,

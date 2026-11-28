@@ -72,13 +72,18 @@ pub(crate) fn relate_output(
                 id: ProjectId::from_linear(pid),
                 name: a_issue["project"]["name"].as_str().unwrap_or("project").to_string(),
             };
-            let order = crate::order::read_order(client, &project)?;
-            let edge = BlockEdge { blocker: rel.from.key.clone(), blocked: rel.to.key.clone() };
-            match crate::order::check_order(&order, &[edge]) {
-                crate::order::OrderCheck::Consistent { .. } => None,
-                crate::order::OrderCheck::Violated(vs) => {
-                    let v = vs.first();
-                    Some(format!("{}. Fix: {}", v.line(), v.fix().command("<EPIC>")))
+            // Advisory: the relation is already created; a read failure here
+            // becomes a warning, never a failed command (a retry would duplicate it).
+            match crate::order::read_order(client, &project) {
+                Err(e) => Some(format!("could not check the order: {e}")),
+                Ok(order) => {
+                    let edge = BlockEdge { blocker: rel.from.key.clone(), blocked: rel.to.key.clone() };
+                    match crate::order::check_order(&order, &[edge]) {
+                        crate::order::OrderCheck::Consistent { .. } => None,
+                        crate::order::OrderCheck::Violated(vs) => {
+                            Some(crate::commands::epic::fix_line(vs.first(), None))
+                        }
+                    }
                 }
             }
         }
@@ -254,6 +259,19 @@ mod tests {
             ("blocks".into(), fake.uuid_of(&b), fake.uuid_of(&a)),
             ("duplicate".into(), fake.uuid_of(&a), fake.uuid_of(&b)),
         ]);
+    }
+
+    #[test]
+    fn test_relate_order_check_failure_is_a_warning() {
+        use crate::fake_linear::Fault;
+        let fake = FakeLinear::new();
+        let p = fake.add_project("P");
+        let blocked = fake.add_issue("blocked", Some(&p), 1.0);
+        let blocker = fake.add_issue("blocker", Some(&p), 2.0);
+        fake.fault("projectOrder", Fault::Error("Linear API server error (500)".into()));
+        let (out, warning) = relate_output(&fake, &opts(&blocker, "blocks", &blocked)).unwrap();
+        assert!(out.starts_with('✓'));
+        assert!(warning.unwrap().contains("could not check the order"));
     }
 
     #[test]

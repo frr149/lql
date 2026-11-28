@@ -180,6 +180,9 @@ query IssueHistory($filter: IssueFilter) {
         name
       }
       history(first: 100) {
+        pageInfo {
+          hasNextPage
+        }
         nodes {
           createdAt
           actor {

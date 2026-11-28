@@ -461,7 +461,7 @@ pub enum EpicAction {
 #[derive(Parser, Debug)]
 pub struct EpicCheckOpts {
     /// Epic ID (slugId, UUID, or Linear URL)
-    pub epic_id: String,
+    pub epic_id: crate::domain::ids::EpicRef,
 }
 
 /// Where to put issues in a project's manual order. At most one; with none,
@@ -528,7 +528,7 @@ impl RequiredPositionArgs {
 #[derive(Parser, Debug)]
 pub struct EpicMoveOpts {
     /// Epic ID (slugId, UUID, or Linear URL)
-    pub epic_id: String,
+    pub epic_id: crate::domain::ids::EpicRef,
 
     /// Issues to move, kept together in this order
     #[arg(required = true)]
@@ -582,7 +582,7 @@ pub struct EpicListOpts {
 #[derive(Parser, Debug)]
 pub struct EpicViewOpts {
     /// Epic ID (slugId, UUID, or Linear URL)
-    pub epic_id: String,
+    pub epic_id: crate::domain::ids::EpicRef,
 
     /// Also print the epic's long body (hidden by default)
     #[arg(long)]
@@ -600,7 +600,7 @@ pub struct EpicViewOpts {
 #[derive(Parser, Debug)]
 pub struct EpicAddOpts {
     /// Epic ID (slugId, UUID, or Linear URL)
-    pub epic_id: String,
+    pub epic_id: crate::domain::ids::EpicRef,
 
     /// Issue IDs to assign (placed together, in this order; default: at the end)
     #[arg(required = true)]
@@ -613,7 +613,7 @@ pub struct EpicAddOpts {
 #[derive(Parser, Debug)]
 pub struct EpicUpdateOpts {
     /// Epic ID (slugId, UUID, or Linear URL)
-    pub epic_id: String,
+    pub epic_id: crate::domain::ids::EpicRef,
 
     /// Change title (applied to initiative + backing project, truncated)
     #[arg(long)]
@@ -647,7 +647,7 @@ pub struct EpicUpdateOpts {
 #[derive(Parser, Debug)]
 pub struct EpicCommentOpts {
     /// Epic ID (slugId, UUID, or Linear URL)
-    pub epic_id: String,
+    pub epic_id: crate::domain::ids::EpicRef,
 
     /// Comment text
     pub body: Option<String>,
@@ -1075,9 +1075,6 @@ mod tests {
         assert!(normalize_priority("5", &priority_aliases()).is_err());
     }
 
-    // ERR-13: --sort updated → updatedAt
-    
-    
     #[test]
     fn test_command_prefers_machine_mode_for_json_commands() {
         let cli = Cli::try_parse_from(["lql", "list", "--json"]).unwrap();
@@ -1431,8 +1428,6 @@ mod tests {
         }
     }
 
-    // ERR-13 variantes
-    
     // ===================================================================
     // Agentic experience tests — fixtures from real Claude Code sessions.
     // Each test reproduces a real invocation that failed in production.
@@ -1634,7 +1629,7 @@ mod tests {
         .unwrap();
         if let Command::Epic(opts) = cli.command {
             if let EpicAction::Update(update) = opts.action {
-                assert_eq!(update.epic_id, "cb19ff35fa52");
+                assert_eq!(update.epic_id.to_string(), "cb19ff35fa52");
                 assert_eq!(update.description_file.as_deref(), Some("plan.md"));
             } else {
                 panic!("Expected EpicAction::Update");
@@ -1679,7 +1674,7 @@ mod tests {
                 .unwrap();
         if let Command::Epic(opts) = cli.command {
             if let EpicAction::Comment(comment) = opts.action {
-                assert_eq!(comment.epic_id, "cb19ff35fa52");
+                assert_eq!(comment.epic_id.to_string(), "cb19ff35fa52");
                 assert_eq!(comment.body.as_deref(), Some("Progress update"));
                 assert!(comment.body_flag.is_none());
             } else {

@@ -65,7 +65,7 @@ pub(crate) fn raw_output(
     }
 
     let parsed = crate::domain::raw::parse_query(&query);
-    let entry = crate::domain::raw::RawLogEntry::new(&parsed, chrono::Utc::now().to_rfc3339());
+    let entry = crate::domain::raw::RawLogEntry::new(&parsed, chrono::Utc::now());
     let data = client.query(&query, variables)?;
     Ok((serde_json::to_string_pretty(&data).unwrap_or_default(), entry))
 }
@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn test_raw_log_failure_is_non_fatal() {
         let p = crate::domain::raw::parse_query("{ viewer { id } }");
-        let entry = crate::domain::raw::RawLogEntry::new(&p, "t".into());
+        let entry = crate::domain::raw::RawLogEntry::new(&p, chrono::Utc::now());
         // A file where a directory should be: the write fails, and only returns Err.
         let blocker = std::env::temp_dir().join(format!("lql-raw-log-{}", std::process::id()));
         std::fs::write(&blocker, b"x").unwrap();

@@ -326,14 +326,14 @@ pub fn hint(c: Classified) -> String {
 /// One line of `raw.jsonl`. No free text field: it cannot hold a value.
 #[derive(Debug, Clone, Serialize)]
 pub struct RawLogEntry {
-    pub ts: String,
+    pub ts: chrono::DateTime<chrono::Utc>,
     pub op: OperationKind,
     pub roots: Vec<FieldName>,
     pub need: Classified,
 }
 
 impl RawLogEntry {
-    pub fn new(q: &ParsedQuery, ts: String) -> Self {
+    pub fn new(q: &ParsedQuery, ts: chrono::DateTime<chrono::Utc>) -> Self {
         Self { ts, op: q.op, roots: q.roots.clone(), need: classify(q) }
     }
 }
@@ -390,7 +390,7 @@ mod tests {
             assert!(!all.contains(&leaked), "{leaked} leaked: {all:?}");
         }
         assert!(p.arg_keys.iter().any(|k| k.as_str() == "dueDate"));
-        let line = serde_json::to_string(&RawLogEntry::new(&p, "t".into())).unwrap();
+        let line = serde_json::to_string(&RawLogEntry::new(&p, chrono::Utc::now())).unwrap();
         assert!(!line.contains("Secret") && !line.contains("c61ca0d2"), "{line}");
     }
 

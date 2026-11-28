@@ -151,7 +151,8 @@ pub fn format_created(issue: &Value) -> String {
 
 
 /// Formato view: detalle completo
-pub fn format_view(issue: &Value) -> String {
+/// `edges` are the issue's relations, already parsed (and validated) by the caller.
+pub fn format_view(issue: &Value, edges: &[crate::domain::relations::Edge]) -> String {
     let id = issue
         .get("identifier")
         .and_then(|v| v.as_str())
@@ -229,8 +230,8 @@ pub fn format_view(issue: &Value) -> String {
     }
 
     // Relations, both directions, grouped by meaning (M6).
-    if let Ok(edges) = crate::domain::relations::edges_from_node(issue) {
-        let groups = crate::domain::relations::grouped(&edges);
+    {
+        let groups = crate::domain::relations::grouped(edges);
         if !groups.is_empty() {
             let parts: Vec<String> = groups
                 .iter()
@@ -1117,7 +1118,7 @@ mod toon_tests {
     #[test]
     fn test_view_shows_completed_date() {
         let issue = sample_view_issue_done();
-        let output = format_view(&issue);
+        let output = format_view(&issue, &crate::domain::relations::edges_from_node(&issue).unwrap());
         assert!(output.contains("Completed: 2026-05-01"));
         assert!(output.contains("Started: 2026-04-21"));
         assert!(output.contains("Updated: 2026-05-01"));
@@ -1127,7 +1128,7 @@ mod toon_tests {
     #[test]
     fn test_view_backlog_omits_completed() {
         let issue = sample_view_issue_backlog();
-        let output = format_view(&issue);
+        let output = format_view(&issue, &crate::domain::relations::edges_from_node(&issue).unwrap());
         assert!(!output.contains("Completed:"));
         assert!(!output.contains("Started:"));
         assert!(output.contains("Created: 2026-05-01"));
@@ -1137,7 +1138,7 @@ mod toon_tests {
     #[test]
     fn test_view_created_is_yyyy_mm_dd() {
         let issue = sample_view_issue_done();
-        let output = format_view(&issue);
+        let output = format_view(&issue, &crate::domain::relations::edges_from_node(&issue).unwrap());
         assert!(output.contains("Created: 2026-04-20"));
         assert!(!output.contains("Created: today"));
         assert!(!output.contains("Created: 16d"));

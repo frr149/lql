@@ -13,14 +13,14 @@ pub fn run(config: &Config, opts: &ViewOpts) -> Result<(), String> {
 /// The whole `view` output, without I/O.
 pub(crate) fn view_output(client: &dyn GraphQLClient, opts: &ViewOpts) -> Result<String, String> {
     let issue = find_issue_by_identifier(client, &opts.issue_id)?;
-    // Fails loud on a relation type outside the schema (never dropped).
-    crate::domain::relations::edges_from_node(&issue)?;
+    // Parsed once, here: fails loud on a relation type outside the schema.
+    let edges = crate::domain::relations::edges_from_node(&issue)?;
     Ok(if opts.json {
         serde_json::to_string_pretty(&issue).unwrap_or_default()
     } else if opts.comments {
         format::format_comments(&issue)
     } else {
-        format::format_view(&issue)
+        format::format_view(&issue, &edges)
     })
 }
 

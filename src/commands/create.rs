@@ -623,6 +623,16 @@ mod tests {
     }
 
     #[test]
+    fn test_create_reread_failure_says_it_was_created() {
+        let (fake, _, _) = epic_like_28nov();
+        // The planning read works; the re-read after issueCreate fails.
+        fake.adverse(|a| a.fail_root_after = Some(("projectOrder".into(), 1)));
+        let err = run_create(&fake, &["X", "--project", "P"]).unwrap_err();
+        assert!(err.starts_with("created XA-18, but its position could not be confirmed"), "{err}");
+        assert!(err.contains("Do not create it again"), "{err}");
+    }
+
+    #[test]
     fn test_position_flags_without_project_error() {
         let fake = FakeLinear::new();
         let err = run_create(&fake, &["X", "--first"]).unwrap_err();

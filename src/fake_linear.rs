@@ -176,6 +176,8 @@ pub struct Adverse {
     pub fail_mutations_after: Option<usize>,
     /// Maximum relations per page in `EPIC_RELATIONS_QUERY` (forces follow-up).
     pub relation_page_size: Option<usize>,
+    /// `(root, n)`: the first n requests of that root succeed, the rest fail.
+    pub fail_root_after: Option<(String, usize)>,
 }
 
 pub struct FakeLinear {
@@ -494,6 +496,12 @@ impl GraphQLClient for FakeLinear {
             .borrow_mut()
             .push((root.clone(), variables.clone()));
 
+        if let Some((r, n)) = self.adverse.borrow().fail_root_after.clone()
+            && r == root
+            && self.calls().iter().filter(|c| **c == root).count() > n
+        {
+            return Err("Linear API error: simulated failure after earlier success".into());
+        }
         if let Some(fault) = self.faults.borrow().get(&root).cloned() {
             return match fault {
                 Fault::Error(e) => Err(e),
@@ -978,7 +986,10 @@ impl FakeLinear {
                         // Linear lists the most recent first.
                         nodes.reverse();
                         let st = s.state_of(&i.team, &i.state).map(|x| x.name.clone());
-                        json!({"identifier": key, "state": {"name": st}, "history": {"nodes": nodes}})
+                        let more = nodes.len() > 100;
+                        nodes.truncate(100);
+                        json!({"identifier": key, "state": {"name": st},
+                               "history": {"pageInfo": {"hasNextPage": more}, "nodes": nodes}})
                     })
                     .collect();
                 Ok(json!({"issues": {"nodes": found}}))

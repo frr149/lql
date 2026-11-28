@@ -269,6 +269,7 @@ const ID_PARSERS: &[&str] = &[
     "fn looks_like_issue_id",
     "fn looks_like_issue_key",
     "fn parse_identifier",
+    "fn normalize_epic_ref",
 ];
 
 #[test]

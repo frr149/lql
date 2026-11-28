@@ -134,6 +134,20 @@ pub struct ProjectOrder {
 }
 
 impl ProjectOrder {
+    /// The nodes in this order, each with `position` and `sort_order` added.
+    pub fn ranked_nodes(&self, nodes: &[Value]) -> Vec<Value> {
+        self.issues
+            .iter()
+            .filter_map(|p| {
+                let key = p.issue.key.to_string();
+                let mut n = nodes.iter().find(|n| n["identifier"].as_str() == Some(key.as_str()))?.clone();
+                n["position"] = serde_json::json!(p.rank.get());
+                n["sort_order"] = serde_json::json!(p.sort_order.get());
+                Some(n)
+            })
+            .collect()
+    }
+
     /// Parses issue nodes (`id`, `identifier`, `sortOrder`) of one project.
     pub fn from_nodes(project: ProjectRef, nodes: &[Value]) -> Result<Self, String> {
         let mut parsed: Vec<(IssueRef, SortOrder)> = Vec::with_capacity(nodes.len());
@@ -235,7 +249,8 @@ impl ProjectOrder {
 // Reading the order from Linear
 // ---------------------------------------------------------------------------
 
-/// All issue nodes of a project, paginated, sorted by `sortOrder`.
+/// All issue nodes of a project, paginated, in response order (order them
+/// with `ProjectOrder::from_nodes`, the single ranking).
 pub fn fetch_project_nodes(
     client: &dyn GraphQLClient,
     project_id: &str,
@@ -261,15 +276,6 @@ pub fn fetch_project_nodes(
             break;
         }
     }
-    nodes.sort_by(|a, b| {
-        let so = |n: &Value| n["sortOrder"].as_f64().unwrap_or(f64::NAN);
-        so(a).total_cmp(&so(b)).then_with(|| {
-            a["identifier"]
-                .as_str()
-                .unwrap_or("")
-                .cmp(b["identifier"].as_str().unwrap_or(""))
-        })
-    });
     Ok(nodes)
 }
 
@@ -515,23 +521,7 @@ pub fn plan(order: &ProjectOrder, req: &MoveRequest) -> Result<MovePlan, PlanErr
 
     let lo = insert_at.checked_sub(1).map(|i| siblings[i]);
     let hi = siblings.get(insert_at).copied();
-    let k = block.len();
-    let values: Vec<f64> = match (lo, hi) {
-        (None, None) => (0..k).map(|i| STEP * i as f64).collect(),
-        (None, Some(h)) => (0..k).map(|i| h.sort_order.get() - STEP * (k - i) as f64).collect(),
-        (Some(l), None) => (0..k).map(|i| l.sort_order.get() + STEP * (i + 1) as f64).collect(),
-        (Some(l), Some(h)) => {
-            let (lv, hv) = (l.sort_order.get(), h.sort_order.get());
-            let step = (hv - lv) / (k + 1) as f64;
-            let vs: Vec<f64> = (0..k).map(|i| lv + step * (i + 1) as f64).collect();
-            let strictly_inside = vs.iter().all(|v| *v > lv && *v < hv)
-                && vs.windows(2).all(|w| w[0] < w[1]);
-            if !strictly_inside {
-                return Err(PlanError::NoRoom { after: l.issue.key.clone(), before: h.issue.key.clone() });
-            }
-            vs
-        }
-    };
+    let values = gap_values(lo, hi, block.len())?;
     let muts: Vec<Mutation> = block
         .iter()
         .zip(values)
@@ -541,6 +531,27 @@ pub fn plan(order: &ProjectOrder, req: &MoveRequest) -> Result<MovePlan, PlanErr
         })
         .collect();
     Ok(MovePlan::Moves(NonEmpty::new(muts).expect("block is non-empty")))
+}
+
+/// `k` increasing values strictly between `lo` and `hi` (STEP apart at the
+/// ends of the order; evenly spread in a gap, or `NoRoom`).
+fn gap_values(lo: Option<&Placed>, hi: Option<&Placed>, k: usize) -> Result<Vec<f64>, PlanError> {
+    Ok(match (lo, hi) {
+        (None, None) => (0..k).map(|i| STEP * i as f64).collect(),
+        (None, Some(h)) => (0..k).map(|i| h.sort_order.get() - STEP * (k - i) as f64).collect(),
+        (Some(l), None) => (0..k).map(|i| l.sort_order.get() + STEP * (i + 1) as f64).collect(),
+        (Some(l), Some(h)) => {
+            let (lv, hv) = (l.sort_order.get(), h.sort_order.get());
+            let step = (hv - lv) / (k + 1) as f64;
+            let vs: Vec<f64> = (0..k).map(|i| lv + step * (i + 1) as f64).collect();
+            let strictly_inside =
+                vs.iter().all(|v| *v > lv && *v < hv) && vs.windows(2).all(|w| w[0] < w[1]);
+            if !strictly_inside {
+                return Err(PlanError::NoRoom { after: l.issue.key.clone(), before: h.issue.key.clone() });
+            }
+            vs
+        }
+    })
 }
 
 /// `sortOrder` for one new issue at `target` (it has no key yet).
@@ -558,18 +569,7 @@ pub fn plan_new(order: &ProjectOrder, target: &Target) -> Result<SortOrder, Plan
     };
     let lo = at.checked_sub(1).map(|i| &issues[i]);
     let hi = issues.get(at);
-    let v = match (lo, hi) {
-        (None, None) => 0.0,
-        (None, Some(h)) => h.sort_order.get() - STEP,
-        (Some(l), None) => l.sort_order.get() + STEP,
-        (Some(l), Some(h)) => {
-            let mid = (l.sort_order.get() + h.sort_order.get()) / 2.0;
-            if mid <= l.sort_order.get() || mid >= h.sort_order.get() {
-                return Err(PlanError::NoRoom { after: l.issue.key.clone(), before: h.issue.key.clone() });
-            }
-            mid
-        }
-    };
+    let v = gap_values(lo, hi, 1)?[0];
     Ok(SortOrder::new(v).expect("finite"))
 }
 
@@ -687,16 +687,25 @@ pub fn execute(
     match plan {
         MovePlan::AlreadyInPlace => {}
         MovePlan::Moves(muts) => {
-            for m in muts {
-                let data = client.query(
-                    crate::queries::UPDATE_MUTATION,
-                    serde_json::json!({
-                        "id": m.issue.uuid.as_str(),
-                        "input": {"sortOrder": m.new_sort_order.get()},
-                    }),
-                )?;
+            let total = muts.len().get();
+            for (applied, m) in muts.iter().enumerate() {
+                let partial = |why: String| {
+                    format!(
+                        "{why} ({applied}/{total} moves already applied in project \"{}\"; see lql epic view <EPIC> / lql epic check <EPIC>)",
+                        project.name
+                    )
+                };
+                let data = client
+                    .query(
+                        crate::queries::UPDATE_MUTATION,
+                        serde_json::json!({
+                            "id": m.issue.uuid.as_str(),
+                            "input": {"sortOrder": m.new_sort_order.get()},
+                        }),
+                    )
+                    .map_err(|e| partial(format!("moving {}: {e}", m.issue.key)))?;
                 if data["issueUpdate"]["success"].as_bool() != Some(true) {
-                    return Err(format!("Linear rejected the new position of {}", m.issue.key));
+                    return Err(partial(format!("Linear rejected the new position of {}", m.issue.key)));
                 }
             }
         }
@@ -753,8 +762,11 @@ pub fn create_at(
         .cloned()
         .ok_or("Could not parse created issue from response")?;
     let key: IssueKey = node["identifier"].as_str().ok_or("created issue without identifier")?.parse()?;
-    let back = reread(client, receipt_for(project))?;
-    let report = ensure_at(client, project, back, &key, target)?;
+    // The issue exists from here on: any later error must say so, or an
+    // agent retries and creates a duplicate.
+    let report = reread(client, receipt_for(project))
+        .and_then(|back| ensure_at(client, project, back, &key, target))
+        .map_err(|e| format!("created {key}, but its position could not be confirmed: {e}. Do not create it again; check with lql view {key}"))?;
     Ok((node, report))
 }
 

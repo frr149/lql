@@ -158,6 +158,54 @@ linear_id!(
     TeamId
 );
 
+/// An initiative slug (`c5ab34b9961b`, `pre-locale`): letters, digits, '-'.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SlugId(String);
+
+impl SlugId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// How the user names an epic: its slug or its UUID. A Linear initiative URL
+/// is parsed to its slug at the border; anything else is rejected there.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum EpicRef {
+    Slug(SlugId),
+    Id(InitiativeId),
+}
+
+impl FromStr for EpicRef {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let trimmed = s.trim().trim_end_matches('/');
+        let candidate = if let Some((_, rest)) = trimmed.split_once("/initiative/") {
+            rest.split('/').next().unwrap_or(rest)
+        } else if trimmed.contains("://") {
+            return Err(format!("\"{s}\" is not a Linear initiative URL (expected …/initiative/<slug>)"));
+        } else {
+            trimmed
+        };
+        if looks_like_uuid(candidate) {
+            return Ok(EpicRef::Id(InitiativeId(candidate.to_string())));
+        }
+        if !candidate.is_empty() && candidate.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Ok(EpicRef::Slug(SlugId(candidate.to_string())));
+        }
+        Err(format!("Invalid epic reference \"{s}\". Use its slug, UUID or Linear URL (see lql epic list)"))
+    }
+}
+
+impl fmt::Display for EpicRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EpicRef::Slug(s) => f.write_str(s.as_str()),
+            EpicRef::Id(i) => f.write_str(i.as_str()),
+        }
+    }
+}
+
 /// A resolved issue: the key the user typed and the UUID Linear uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueRef {
@@ -210,6 +258,19 @@ mod tests {
         assert!(!looks_like_uuid("pre-locale"));
         assert!(!looks_like_uuid(""));
         assert!(!looks_like_uuid("bac8bf6d-b199-4a74-91a9-657adeac8abZ"));
+    }
+
+    #[test]
+    fn test_epic_ref_parse() {
+        assert_eq!("pre-locale".parse::<EpicRef>().unwrap().to_string(), "pre-locale");
+        assert_eq!(
+            "https://linear.app/example-org/initiative/pre-locale/some-title".parse::<EpicRef>().unwrap(),
+            EpicRef::Slug(SlugId("pre-locale".into()))
+        );
+        assert!(matches!("bac8bf6d-b199-4a74-91a9-657adeac8ab4".parse::<EpicRef>(), Ok(EpicRef::Id(_))));
+        for bad in ["", "  ", "https://linear.app/example-org/project/x", "two words", "a/b"] {
+            assert!(bad.parse::<EpicRef>().is_err(), "{bad:?} should be rejected");
+        }
     }
 
     proptest! {

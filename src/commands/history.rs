@@ -75,6 +75,9 @@ pub(crate) fn history_output(
         let who = e["actor"]["name"].as_str().unwrap_or("Linear");
         lines.push(format!("  {when} {who}: {}", parts.join("; ")));
     }
+    if issue["history"]["pageInfo"]["hasNextPage"].as_bool() == Some(true) {
+        lines.push("  … older entries not shown (Linear returned the most recent 100)".into());
+    }
     Ok(lines.join("\n"))
 }
 
@@ -103,5 +106,18 @@ mod tests {
         )
         .unwrap();
         assert!(view.contains("[Done]"), "{view}");
+    }
+
+    #[test]
+    fn test_history_says_when_truncated() {
+        let fake = FakeLinear::new();
+        let k = fake.add_issue("x", None, 0.0);
+        let uuid = fake.uuid_of(&k);
+        for i in 0..101 {
+            fake.query(crate::queries::UPDATE_MUTATION, serde_json::json!({"id": uuid, "input": {"title": format!("t{i}")}}))
+                .unwrap();
+        }
+        let out = history_output(&fake, &k.parse().unwrap(), false).unwrap();
+        assert!(out.ends_with("older entries not shown (Linear returned the most recent 100)"), "{}", out.lines().last().unwrap());
     }
 }
