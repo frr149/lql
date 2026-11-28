@@ -79,9 +79,9 @@ pub struct ListOpts {
     #[arg(long)]
     pub all_teams: bool,
 
-    /// Sort by field (default: priority)
-    #[arg(long, default_value = "priority")]
-    pub sort: String,
+    /// Sort order (default: [defaults] sort, else priority)
+    #[arg(long, value_enum, ignore_case = true)]
+    pub sort: Option<crate::domain::sort::SortKey>,
 
     /// Max results
     #[arg(long)]
@@ -768,24 +768,16 @@ pub fn normalize_priority(
     ))
 }
 
-/// Normaliza el valor de sort
-pub fn normalize_sort(sort: &str) -> String {
-    match sort.to_lowercase().as_str() {
-        "updated" | "updatedat" => {
-            if sort.to_lowercase() == "updated" {
-                emit_note("ℹ Sort \"updated\" → normalized to \"updatedAt\"");
-            }
-            "updatedAt".to_string()
-        }
-        "created" | "createdat" => "createdAt".to_string(),
-        "priority" => "priority".to_string(),
-        other => other.to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // --- T02 / AX-13: `--sort` is a closed set; an unknown value fails ---
+    // Real: `lql list --sort manual` exited 0 on 1.8.0 and sorted by priority.
+    #[test]
+    fn test_sort_unknown_rejected_by_clap() {
+        assert!(Cli::try_parse_from(["lql", "list", "--sort", "foo"]).is_err());
+    }
     use std::collections::HashMap;
 
     fn state_aliases() -> HashMap<String, String> {
@@ -938,16 +930,8 @@ mod tests {
     }
 
     // ERR-13: --sort updated → updatedAt
-    #[test]
-    fn test_normalize_sort_updated() {
-        assert_eq!(normalize_sort("updated"), "updatedAt");
-    }
-
-    #[test]
-    fn test_normalize_sort_priority_passthrough() {
-        assert_eq!(normalize_sort("priority"), "priority");
-    }
-
+    
+    
     #[test]
     fn test_command_prefers_machine_mode_for_json_commands() {
         let cli = Cli::try_parse_from(["lql", "list", "--json"]).unwrap();
@@ -1302,15 +1286,7 @@ mod tests {
     }
 
     // ERR-13 variantes
-    #[test]
-    fn test_normalize_sort_variants() {
-        assert_eq!(normalize_sort("Updated"), "updatedAt");
-        assert_eq!(normalize_sort("UPDATED"), "updatedAt");
-        assert_eq!(normalize_sort("updatedAt"), "updatedAt");
-        assert_eq!(normalize_sort("created"), "createdAt");
-        assert_eq!(normalize_sort("createdAt"), "createdAt");
-    }
-
+    
     // ===================================================================
     // Agentic experience tests — fixtures from real Claude Code sessions.
     // Each test reproduces a real invocation that failed in production.
@@ -1815,13 +1791,5 @@ mod proptest_tests {
             prop_assert!(result.is_err());
         }
 
-        // Sort normaliza "updated" en cualquier casing a "updatedAt"
-        #[test]
-        fn prop_sort_updated_any_case(
-            s in prop::string::string_regex("[uU][pP][dD][aA][tT][eE][dD]").unwrap()
-        ) {
-            let result = normalize_sort(&s);
-            prop_assert_eq!(result, "updatedAt");
-        }
     }
 }

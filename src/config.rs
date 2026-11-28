@@ -37,8 +37,7 @@ pub struct AuthConfig {
 #[derive(Debug, Deserialize, Clone)]
 pub struct Defaults {
     #[serde(default = "default_sort")]
-    #[allow(dead_code)]
-    pub sort: String,
+    pub sort: crate::domain::sort::SortKey,
     #[serde(default = "default_states")]
     pub states: Vec<String>,
     #[serde(default = "default_limit")]
@@ -79,8 +78,8 @@ pub fn team_fallback_warning(team: &str) -> String {
     format!("no team detected from context; using configured default team {team} ([defaults].team)")
 }
 
-fn default_sort() -> String {
-    "priority".to_string()
+fn default_sort() -> crate::domain::sort::SortKey {
+    crate::domain::sort::SortKey::Priority
 }
 fn default_states() -> Vec<String> {
     vec![
@@ -438,7 +437,7 @@ QIN = "Use: --team PROD --label phoenix"
     #[test]
     fn test_defaults_sort_priority() {
         let defaults = Defaults::default();
-        assert_eq!(defaults.sort, "priority");
+        assert_eq!(defaults.sort, crate::domain::sort::SortKey::Priority);
     }
 
     // ERR-01b: default states son backlog, unstarted, started
