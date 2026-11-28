@@ -261,7 +261,7 @@ fn parse_due_date(input: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::GraphQLClient;
+    use crate::fake_linear::{Fault, FakeLinear};
 
     #[test]
     fn test_parse_due_date_iso() {
@@ -421,32 +421,19 @@ mod tests {
 
     // --- ERR-72/73: Duplicate detection con mock ---
 
-    struct MockClient {
-        response: Result<serde_json::Value, String>,
-    }
-
-    impl GraphQLClient for MockClient {
-        fn query(
-            &self,
-            _query: &str,
-            _variables: serde_json::Value,
-        ) -> Result<serde_json::Value, String> {
-            self.response.clone()
+    fn fake_with(title: &str, done: bool) -> FakeLinear {
+        let fake = FakeLinear::new();
+        fake.add_issue(title, None, 0.0);
+        if done {
+            fake.state.borrow_mut().issues[0].state = "state-XA-done".into();
         }
+        fake
     }
 
     // ERR-72: duplicados encontrados genera warning (no error)
     #[test]
     fn test_check_duplicates_found() {
-        let client = MockClient {
-            response: Ok(serde_json::json!({
-                "searchIssues": {"nodes": [{
-                    "identifier": "PROD-100",
-                    "title": "OAuth token refresh",
-                    "state": {"type": "unstarted"}
-                }]}
-            })),
-        };
+        let client = fake_with("OAuth token refresh", false);
         // check_duplicates siempre devuelve Ok — solo emite warning a stderr
         let result = check_duplicates(&client, "OAuth token refresh");
         assert!(result.is_ok());
@@ -455,35 +442,22 @@ mod tests {
     // ERR-72b: duplicados completados no generan warning
     #[test]
     fn test_check_duplicates_completed_ignored() {
-        let client = MockClient {
-            response: Ok(serde_json::json!({
-                "searchIssues": {"nodes": [{
-                    "identifier": "PROD-100",
-                    "title": "OAuth token refresh",
-                    "state": {"type": "completed"}
-                }]}
-            })),
-        };
+        let client = fake_with("OAuth token refresh", true);
         assert!(check_duplicates(&client, "OAuth token refresh").is_ok());
     }
 
     // ERR-73: si la búsqueda falla, no bloquea la creación
     #[test]
     fn test_check_duplicates_search_error_does_not_block() {
-        let client = MockClient {
-            response: Err("Connection error".to_string()),
-        };
+        let client = FakeLinear::new();
+        client.fault("searchIssues", Fault::Error("Connection error".to_string()));
         assert!(check_duplicates(&client, "Some title").is_ok());
     }
 
     // Sin duplicados
     #[test]
     fn test_check_duplicates_none_found() {
-        let client = MockClient {
-            response: Ok(serde_json::json!({
-                "searchIssues": {"nodes": []}
-            })),
-        };
+        let client = FakeLinear::new();
         assert!(check_duplicates(&client, "Unique title").is_ok());
     }
 }

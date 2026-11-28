@@ -608,7 +608,7 @@ pub(crate) fn validate_target_date(date: &str) -> Result<(), String> {
 fn build_epic_ref_filter(epic_ref: &str) -> Value {
     let normalized = normalize_epic_ref(epic_ref);
     let mut or_conditions = vec![serde_json::json!({"slugId": {"eq": normalized}})];
-    if looks_like_uuid(&normalized) {
+    if crate::domain::ids::looks_like_uuid(&normalized) {
         or_conditions.push(serde_json::json!({"id": {"eq": normalized}}));
     }
     serde_json::json!({ "or": or_conditions })
@@ -699,15 +699,6 @@ fn attach_epic_issues(client: &dyn GraphQLClient, epic: &mut Value) -> Result<()
     Ok(())
 }
 
-/// Whether a string is shaped like a UUID (`8-4-4-4-12` hex with hyphens).
-fn looks_like_uuid(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    bytes.len() == 36
-        && bytes.iter().enumerate().all(|(i, &c)| match i {
-            8 | 13 | 18 | 23 => c == b'-',
-            _ => c.is_ascii_hexdigit(),
-        })
-}
 
 fn normalize_epic_ref(epic_ref: &str) -> String {
     let trimmed = epic_ref.trim().trim_end_matches('/');
@@ -895,8 +886,7 @@ fn delete_project(client: &dyn GraphQLClient, project_id: &str) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::queries;
-    use std::cell::RefCell;
+    use crate::fake_linear::{Fault, FakeLinear};
 
     #[test]
     fn test_normalize_epic_ref_slug_passthrough() {
@@ -909,17 +899,6 @@ mod tests {
             normalize_epic_ref("https://linear.app/example-org/initiative/pre-locale/some-title"),
             "pre-locale"
         );
-    }
-
-    #[test]
-    fn looks_like_uuid_accepts_uuid_rejects_slug() {
-        assert!(looks_like_uuid("bac8bf6d-b199-4a74-91a9-657adeac8ab4"));
-        // A Linear initiative slugId is 12 hex chars — not a UUID. Feeding it to
-        // an `id` filter triggers "Argument Validation Error".
-        assert!(!looks_like_uuid("d9994a56fc60"));
-        assert!(!looks_like_uuid("pre-locale"));
-        assert!(!looks_like_uuid(""));
-        assert!(!looks_like_uuid("bac8bf6d-b199-4a74-91a9-657adeac8abZ"));
     }
 
     // PR #12 regression (TOOL-128), guarded without the network: a slug ref must
@@ -1026,95 +1005,16 @@ mod tests {
 
     // --- Bug 3: `epic create` is atomic; a partial failure leaves no orphan ---
 
-    /// Mock client that routes each mutation by its query constant and records
-    /// the sequence of mutations it was asked to run.
-    struct MockClient {
-        calls: RefCell<Vec<&'static str>>,
-        initiative_create: Result<Value, String>,
-        project_create: Result<Value, String>,
-        link: Result<Value, String>,
-        initiative_delete: Result<Value, String>,
-        project_delete: Result<Value, String>,
-    }
-
-    impl Default for MockClient {
-        fn default() -> Self {
-            Self {
-                calls: RefCell::new(Vec::new()),
-                initiative_create: Ok(ok_initiative()),
-                project_create: Ok(ok_project()),
-                link: Ok(ok_link()),
-                initiative_delete: Ok(ok_delete("initiativeDelete")),
-                project_delete: Ok(ok_delete("projectDelete")),
-            }
-        }
-    }
-
-    impl GraphQLClient for MockClient {
-        fn query(&self, query: &str, _variables: Value) -> Result<Value, String> {
-            let (label, response) = if query == queries::INITIATIVE_CREATE_MUTATION {
-                ("initiativeCreate", &self.initiative_create)
-            } else if query == queries::PROJECT_CREATE_MUTATION {
-                ("projectCreate", &self.project_create)
-            } else if query == queries::INITIATIVE_TO_PROJECT_CREATE_MUTATION {
-                ("initiativeToProjectCreate", &self.link)
-            } else if query == queries::INITIATIVE_DELETE_MUTATION {
-                ("initiativeDelete", &self.initiative_delete)
-            } else if query == queries::PROJECT_DELETE_MUTATION {
-                ("projectDelete", &self.project_delete)
-            } else {
-                panic!("unexpected query in epic create flow");
-            };
-            self.calls.borrow_mut().push(label);
-            response.clone()
-        }
-    }
-
-    fn ok_initiative() -> Value {
-        serde_json::json!({
-            "initiativeCreate": {
-                "success": true,
-                "initiative": {
-                    "id": "epic-uuid",
-                    "slugId": "epic-slug",
-                    "name": "My epic",
-                    "status": "Planned",
-                    "url": "https://linear.app/example-org/initiative/epic-slug"
-                }
-            }
-        })
-    }
-
-    fn ok_project() -> Value {
-        serde_json::json!({
-            "projectCreate": {
-                "success": true,
-                "project": { "id": "project-uuid", "name": "My epic" }
-            }
-        })
-    }
-
-    fn ok_link() -> Value {
-        serde_json::json!({
-            "initiativeToProjectCreate": {
-                "success": true,
-                "initiativeToProject": { "id": "link-uuid" }
-            }
-        })
-    }
-
-    fn ok_delete(field: &str) -> Value {
-        serde_json::json!({ field: { "success": true } })
-    }
-
     #[test]
     fn create_epic_happy_path_attaches_backing_project() {
-        let client = MockClient::default();
-        let epic = create_epic(&client, "My epic", None, &["team-1".to_string()]).unwrap();
-        assert_eq!(epic["slugId"], "epic-slug");
-        assert_eq!(epic["projects"]["nodes"][0]["id"], "project-uuid");
+        let client = FakeLinear::new();
+        let epic = create_epic(&client, "My epic", None, &["team-xa".to_string()]).unwrap();
+        let state = client.state.borrow();
+        assert_eq!(epic["slugId"], state.initiatives[0].slug.as_str());
+        assert_eq!(epic["projects"]["nodes"][0]["id"], state.projects[0].id.as_str());
+        assert_eq!(state.initiatives[0].projects, vec![state.projects[0].id.clone()]);
         assert_eq!(
-            *client.calls.borrow(),
+            client.calls(),
             [
                 "initiativeCreate",
                 "projectCreate",
@@ -1125,42 +1025,41 @@ mod tests {
 
     #[test]
     fn create_epic_rolls_back_initiative_when_project_create_fails() {
-        let client = MockClient {
-            project_create: Ok(serde_json::json!({ "projectCreate": { "success": false } })),
-            ..MockClient::default()
-        };
-        let err = create_epic(&client, "My epic", None, &["team-1".to_string()]).unwrap_err();
+        let client = FakeLinear::new();
+        client.fault("projectCreate", Fault::Reject);
+        let err = create_epic(&client, "My epic", None, &["team-xa".to_string()]).unwrap_err();
         assert!(
             err.contains("Rolled back"),
             "error should report rollback: {err}"
         );
         assert!(
-            client.calls.borrow().contains(&"initiativeDelete"),
+            client.calls().contains(&"initiativeDelete".to_string()),
             "a failed project create must roll back the orphan initiative: {:?}",
-            client.calls.borrow()
+            client.calls()
         );
+        assert!(client.state.borrow().initiatives.is_empty(), "no orphan initiative left");
     }
 
     #[test]
     fn create_epic_rolls_back_both_when_link_fails() {
-        let client = MockClient {
-            link: Ok(serde_json::json!({ "initiativeToProjectCreate": { "success": false } })),
-            ..MockClient::default()
-        };
-        let err = create_epic(&client, "My epic", None, &["team-1".to_string()]).unwrap_err();
+        let client = FakeLinear::new();
+        client.fault("initiativeToProjectCreate", Fault::Reject);
+        let err = create_epic(&client, "My epic", None, &["team-xa".to_string()]).unwrap_err();
         assert!(
             err.contains("Rolled back"),
             "error should report rollback: {err}"
         );
-        let calls = client.calls.borrow();
+        let calls = client.calls();
         assert!(
-            calls.contains(&"projectDelete"),
+            calls.contains(&"projectDelete".to_string()),
             "a failed link must roll back the project: {calls:?}"
         );
         assert!(
-            calls.contains(&"initiativeDelete"),
+            calls.contains(&"initiativeDelete".to_string()),
             "a failed link must roll back the initiative: {calls:?}"
         );
+        let state = client.state.borrow();
+        assert!(state.initiatives.is_empty() && state.projects.is_empty(), "nothing left behind");
     }
 
     // ===================================================================

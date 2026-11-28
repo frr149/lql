@@ -118,56 +118,13 @@ fn delete(client: &dyn GraphQLClient, opts: &LabelsDeleteOpts) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::GraphQLClient;
-    use serde_json::Value;
-    use std::cell::RefCell;
-
-    /// Mock que devuelve meta fixture para la primera query y respuesta custom para la segunda
-    struct MockClient {
-        calls: RefCell<Vec<String>>,
-        meta_data: Value,
-        mutation_response: Result<Value, String>,
-    }
-
-    impl MockClient {
-        fn new(mutation_response: Result<Value, String>) -> Self {
-            let path = format!("{}/tests/fixtures/meta.json", env!("CARGO_MANIFEST_DIR"));
-            let content = std::fs::read_to_string(&path).unwrap();
-            let fixture: Value = serde_json::from_str(&content).unwrap();
-            Self {
-                calls: RefCell::new(Vec::new()),
-                meta_data: fixture["data"].clone(),
-                mutation_response,
-            }
-        }
-    }
-
-    impl GraphQLClient for MockClient {
-        fn query(&self, query: &str, _variables: Value) -> Result<Value, String> {
-            self.calls.borrow_mut().push(query.to_string());
-            // Primera llamada = meta query
-            if self.calls.borrow().len() == 1 {
-                Ok(self.meta_data.clone())
-            } else {
-                self.mutation_response.clone()
-            }
-        }
-    }
+    use crate::fake_linear::{Fault, FakeLinear};
 
     // --- Create tests ---
 
     #[test]
     fn test_create_success() {
-        let client = MockClient::new(Ok(serde_json::json!({
-            "issueLabelCreate": {
-                "success": true,
-                "issueLabel": {
-                    "id": "new-id-123",
-                    "name": "new-label",
-                    "color": "#ff0000"
-                }
-            }
-        })));
+        let client = FakeLinear::from_meta_fixture();
 
         let opts = LabelsCreateOpts {
             name: "new-label".to_string(),
@@ -178,12 +135,13 @@ mod tests {
 
         let result = create(&client, &opts);
         assert!(result.is_ok(), "Create should succeed: {result:?}");
-        assert_eq!(client.calls.borrow().len(), 2); // meta + create
+        assert_eq!(client.calls().len(), 2); // meta + create
+        assert!(client.state.borrow().labels.iter().any(|l| l.name == "new-label"));
     }
 
     #[test]
     fn test_create_duplicate_rejected() {
-        let client = MockClient::new(Ok(serde_json::json!({})));
+        let client = FakeLinear::from_meta_fixture();
 
         let opts = LabelsCreateOpts {
             name: "reactor".to_string(), // ya existe en el fixture
@@ -196,12 +154,12 @@ mod tests {
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("already exists"));
         // Solo meta query, nunca llama a la mutación
-        assert_eq!(client.calls.borrow().len(), 1);
+        assert_eq!(client.calls().len(), 1);
     }
 
     #[test]
     fn test_create_duplicate_case_insensitive() {
-        let client = MockClient::new(Ok(serde_json::json!({})));
+        let client = FakeLinear::from_meta_fixture();
 
         let opts = LabelsCreateOpts {
             name: "REACTOR".to_string(),
@@ -217,12 +175,8 @@ mod tests {
 
     #[test]
     fn test_create_api_rejects() {
-        let client = MockClient::new(Ok(serde_json::json!({
-            "issueLabelCreate": {
-                "success": false,
-                "issueLabel": null
-            }
-        })));
+        let client = FakeLinear::from_meta_fixture();
+        client.fault("issueLabelCreate", Fault::Reject);
 
         let opts = LabelsCreateOpts {
             name: "brand-new".to_string(),
@@ -238,16 +192,7 @@ mod tests {
 
     #[test]
     fn test_create_with_team() {
-        let client = MockClient::new(Ok(serde_json::json!({
-            "issueLabelCreate": {
-                "success": true,
-                "issueLabel": {
-                    "id": "new-id-456",
-                    "name": "team-label",
-                    "color": null
-                }
-            }
-        })));
+        let client = FakeLinear::from_meta_fixture();
 
         let opts = LabelsCreateOpts {
             name: "team-label".to_string(),
@@ -265,7 +210,7 @@ mod tests {
 
     #[test]
     fn test_create_with_invalid_team() {
-        let client = MockClient::new(Ok(serde_json::json!({})));
+        let client = FakeLinear::from_meta_fixture();
 
         let opts = LabelsCreateOpts {
             name: "some-label".to_string(),
@@ -283,11 +228,7 @@ mod tests {
 
     #[test]
     fn test_delete_success() {
-        let client = MockClient::new(Ok(serde_json::json!({
-            "issueLabelDelete": {
-                "success": true
-            }
-        })));
+        let client = FakeLinear::from_meta_fixture();
 
         let opts = LabelsDeleteOpts {
             name: "reactor".to_string(), // existe en fixture
@@ -295,12 +236,13 @@ mod tests {
 
         let result = delete(&client, &opts);
         assert!(result.is_ok(), "Delete should succeed: {result:?}");
-        assert_eq!(client.calls.borrow().len(), 2); // meta + delete
+        assert_eq!(client.calls().len(), 2); // meta + delete
+        assert!(!client.state.borrow().labels.iter().any(|l| l.name == "reactor"));
     }
 
     #[test]
     fn test_delete_nonexistent_label() {
-        let client = MockClient::new(Ok(serde_json::json!({})));
+        let client = FakeLinear::from_meta_fixture();
 
         let opts = LabelsDeleteOpts {
             name: "does-not-exist".to_string(),
@@ -310,16 +252,13 @@ mod tests {
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("not found"));
         // Solo meta query
-        assert_eq!(client.calls.borrow().len(), 1);
+        assert_eq!(client.calls().len(), 1);
     }
 
     #[test]
     fn test_delete_api_rejects() {
-        let client = MockClient::new(Ok(serde_json::json!({
-            "issueLabelDelete": {
-                "success": false
-            }
-        })));
+        let client = FakeLinear::from_meta_fixture();
+        client.fault("issueLabelDelete", Fault::Reject);
 
         let opts = LabelsDeleteOpts {
             name: "reactor".to_string(),

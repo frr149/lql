@@ -192,6 +192,12 @@ mod tests {
         assert!(looks_like_uuid("c61ca0d2-d4f9-45a2-acdf-688e588f45a8"));
         assert!(!looks_like_uuid("c5ab34b9961b"));
         assert!(!looks_like_uuid("KC-218"));
+        // A Linear initiative slugId is 12 hex chars, not a UUID: feeding it to
+        // an `id` filter triggers "Argument Validation Error".
+        assert!(!looks_like_uuid("d9994a56fc60"));
+        assert!(!looks_like_uuid("pre-locale"));
+        assert!(!looks_like_uuid(""));
+        assert!(!looks_like_uuid("bac8bf6d-b199-4a74-91a9-657adeac8abZ"));
     }
 
     proptest! {

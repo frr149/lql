@@ -163,7 +163,8 @@ pub fn find_issue_by_identifier(
     identifier: &str,
 ) -> Result<serde_json::Value, String> {
     // Parsear team key y number del identifier
-    let (team_key, number) = parse_identifier(identifier)?;
+    let key: crate::domain::ids::IssueKey = identifier.parse()?;
+    let (team_key, number) = (key.team().to_string(), key.number());
 
     let filter = serde_json::json!({
         "team": {"key": {"eq": team_key}},
@@ -185,86 +186,16 @@ pub fn find_issue_by_identifier(
         .ok_or_else(|| format!("{identifier} not found."))
 }
 
-/// Parsea un identifier (PROD-587) en (team_key, number)
-pub fn parse_identifier(identifier: &str) -> Result<(String, u32), String> {
-    let parts: Vec<&str> = identifier.splitn(2, '-').collect();
-    if parts.len() != 2 {
-        return Err(format!(
-            "Invalid issue identifier \"{identifier}\". Expected format: TEAM-123"
-        ));
-    }
-    let team_key = parts[0].to_uppercase();
-    let number: u32 = parts[1]
-        .parse()
-        .map_err(|_| format!("Invalid issue number in \"{identifier}\""))?;
-    Ok((team_key, number))
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::GraphQLClient;
-
-    struct MockClient {
-        response: Result<serde_json::Value, String>,
-    }
-
-    impl GraphQLClient for MockClient {
-        fn query(
-            &self,
-            _query: &str,
-            _variables: serde_json::Value,
-        ) -> Result<serde_json::Value, String> {
-            self.response.clone()
-        }
-    }
-
-    // --- Identifier parsing ---
-
-    #[test]
-    fn test_parse_identifier_valid() {
-        let (team, num) = parse_identifier("PROD-587").unwrap();
-        assert_eq!(team, "PROD");
-        assert_eq!(num, 587);
-    }
-
-    #[test]
-    fn test_parse_identifier_lowercase() {
-        let (team, num) = parse_identifier("prod-587").unwrap();
-        assert_eq!(team, "PROD");
-        assert_eq!(num, 587);
-    }
-
-    #[test]
-    fn test_parse_identifier_invalid_no_dash() {
-        assert!(parse_identifier("PROD587").is_err());
-    }
-
-    #[test]
-    fn test_parse_identifier_invalid_no_number() {
-        assert!(parse_identifier("PROD-abc").is_err());
-    }
-
-    #[test]
-    fn test_parse_identifier_invalid_empty() {
-        assert!(parse_identifier("").is_err());
-    }
-
-    #[test]
-    fn test_parse_identifier_tool_team() {
-        let (team, num) = parse_identifier("TOOL-33").unwrap();
-        assert_eq!(team, "TOOL");
-        assert_eq!(num, 33);
-    }
+    use crate::fake_linear::{Fault, FakeLinear};
 
     // --- ERR-53: issue no encontrada (API devuelve nodes vacío) ---
     #[test]
     fn test_find_issue_not_found_empty_nodes() {
-        let client = MockClient {
-            response: Ok(serde_json::json!({
-                "issues": {"nodes": []}
-            })),
-        };
+        let client = FakeLinear::new();
         let err = find_issue_by_identifier(&client, "PROD-99999").unwrap_err();
         assert!(err.contains("PROD-99999 not found"), "{err}");
     }
@@ -272,9 +203,11 @@ mod tests {
     // ERR-53b: API devuelve error GraphQL
     #[test]
     fn test_find_issue_api_error() {
-        let client = MockClient {
-            response: Err("Linear API error: Entity not found".to_string()),
-        };
+        let client = FakeLinear::new();
+        client.fault(
+            "issueByIdentifier",
+            Fault::Error("Linear API error: Entity not found".to_string()),
+        );
         let err = find_issue_by_identifier(&client, "PROD-99999").unwrap_err();
         assert!(err.contains("Entity not found"), "{err}");
     }
@@ -282,9 +215,8 @@ mod tests {
     // ERR-53c: API devuelve estructura inesperada
     #[test]
     fn test_find_issue_malformed_response() {
-        let client = MockClient {
-            response: Ok(serde_json::json!({"something": "else"})),
-        };
+        let client = FakeLinear::new();
+        client.fault("issueByIdentifier", Fault::Respond(serde_json::json!({"something": "else"})));
         let err = find_issue_by_identifier(&client, "PROD-587").unwrap_err();
         assert!(err.contains("not found"), "{err}");
     }
@@ -368,18 +300,10 @@ mod tests {
     // ERR-54: issue encontrada exitosamente
     #[test]
     fn test_find_issue_success() {
-        let client = MockClient {
-            response: Ok(serde_json::json!({
-                "issues": {"nodes": [{
-                    "id": "uuid-123",
-                    "identifier": "PROD-587",
-                    "title": "Test issue",
-                    "state": {"name": "Backlog", "type": "backlog"},
-                    "team": {"key": "PROD"},
-                }]}
-            })),
-        };
-        let issue = find_issue_by_identifier(&client, "PROD-587").unwrap();
-        assert_eq!(issue["id"], "uuid-123");
+        let client = FakeLinear::new();
+        let key = client.add_issue("Test issue", None, 0.0);
+        let issue = find_issue_by_identifier(&client, &key).unwrap();
+        assert_eq!(issue["id"], client.uuid_of(&key).as_str());
+        assert_eq!(issue["identifier"], key.as_str());
     }
 }
