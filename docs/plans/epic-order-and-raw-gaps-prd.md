@@ -2,7 +2,7 @@
 
 - **Issue:** pendiente de abrir en GitHub
 - **Rama propuesta:** `feat/epic-order`
-- **Estado:** borrador (solo investigación; nada implementado)
+- **Estado:** implementado en la rama `feat/epic-order` (T00–T10). Ver «Notas de implementación» al final.
 - **Fecha:** 2026-11-28 (lql 1.8.0)
 
 ## Contexto
@@ -103,8 +103,9 @@ KC-214 KC-209 KC-215 KC-210 KC-211 KC-212 KC-213          ← el orden decidido,
 KC-196 KC-129                                             ← metidas con update --project: sortOrder antiguo
 ```
 
-Hay además **tres inversiones objetivas**, detectables sin conocer la intención: KC-218, KC-219 y KC-223 están
-*bloqueadas por* KC-209 y, sin embargo, aparecen **encima** de ella. Esas relaciones se crearon con `lql relate`
+Hay además **cuatro inversiones objetivas**, detectables sin conocer la intención: KC-218, KC-219 y KC-223 están
+*bloqueadas por* KC-209 y, sin embargo, aparecen **encima** de ella; y KC-218 también está encima de KC-212, que
+la bloquea (corregido en la implementación: el borrador decía tres). Esas relaciones se crearon con `lql relate`
 en la misma sesión, segundos después de crear los issues.
 
 **Regla de Linear observada.** Un issue nuevo recibe un `sortOrder` unas 1.000 unidades por debajo del mínimo del
@@ -406,8 +407,8 @@ pub enum StateType { Triage, Backlog, Unstarted, Started, Completed, Canceled }
   - comparar estados por cadena (`s.state_type == "canceled"`).
 - **Elimina:** los guards por cadena en `find_state` y `find_state_for_mutation`. La categoría pasa a ser
   `StateType` y la ambigüedad sigue siendo un error.
-- **Dato pendiente:** cómo se representa «canceled» en una iniciativa. T08b lo fija con introspección y lo anota en
-  `docs/linear-schema.md` antes de cerrar la correspondencia.
+- **Resuelto en T08b (introspección del 28-nov):** `InitiativeStatus` tiene `Canceled` (Proposed, Planned, Active,
+  Completed, Canceled); anotado en `docs/linear-schema.md`.
 
 ### M10. Resultado de `update`: un diff, no un booleano
 
@@ -849,8 +850,8 @@ quedó.
   comprobación.
 
 **Criterios de aceptación**:
-- Sobre la fixture anonimizada del 28-nov, `epic check` devuelve exactamente 3 violaciones (los equivalentes de
-  KC-218, KC-219 y KC-223 frente a KC-209) y exit 1.
+- Sobre la fixture anonimizada del 28-nov, `epic check` devuelve exactamente 4 violaciones (los equivalentes de
+  KC-218, KC-219 y KC-223 frente a KC-209, y KC-218 frente a KC-212) y exit 1.
 - Si se aplican las órdenes que propone, `epic check` sale con exit 0.
 - Una relación con un issue de fuera del epic no cuenta como violación.
 - `relate` sigue con exit 0 cuando avisa. El aviso va a stderr, nunca a stdout.
@@ -1027,3 +1028,20 @@ T08b, para que el aviso apunte a todos los comandos. T10, al final.
   - crear una relación que viola el orden: `relate` avisa y `epic check` sale con exit 1.
 - Las fixtures nuevas son públicas: sin títulos, nombres ni contenido reales. Solo `sortOrder`, identificadores y
   tipos de relación.
+
+## Notas de implementación (28-nov)
+
+- **Fixtures (T00).** Las 26 llamadas están en `tests/fixtures/raw_cases/`, selladas por
+  `tools/anonymize_fixture.rs` (ejemplo de cargo, no se distribuye). Los tests de los casos viven en
+  `src/domain/raw.rs` y no en `tests/raw_cases.rs`, porque `Fixture<Anonymized>::load` es código de test del crate.
+  Las 7 fixtures anteriores al anonimizador (ya saneadas a mano en 3f61c98) pasan una guarda básica (correos y
+  dominios), no la estricta: sus URL de Linear llevan el usuario público del dueño.
+- **`FakeLinear` (T00b)** responde solo los campos que pide la consulta, como Linear. Eso destapó tres consultas de
+  lql que no pedían lo que luego usaban: `sortOrder` en `CREATE_MUTATION`, `inverseRelations` en la vista y
+  `status` en `PROJECT_UPDATE_MUTATION`.
+- **Historial (T08b).** El `IssueHistory` de Linear no registra los cambios de `sortOrder`: `lql history` muestra
+  estado, proyecto, responsable, título, prioridad y fecha, y lo dice.
+- **Fallo encontrado en T10.** `epic update` y `project update` leían stdin sin pedirlo cuando no era un TTY: con
+  una tubería abierta el comando se quedaba colgado (y un test también), y un stdin con datos habría sustituido el
+  cuerpo del epic en silencio. Ahora solo leen stdin con `--description-file -`.
+
