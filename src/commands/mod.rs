@@ -1,13 +1,16 @@
+pub mod attach;
 pub mod comment;
 pub mod context;
 pub mod create;
 pub mod doctor;
 pub mod epic;
+pub mod history;
 pub mod labels;
 pub mod list;
 pub mod project;
 pub mod raw;
 pub mod relate;
 pub mod search;
+pub mod states;
 pub mod update;
 pub mod view;

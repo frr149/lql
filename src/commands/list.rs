@@ -122,6 +122,10 @@ pub fn run(config: &Config, opts: &ListOpts) -> Result<(), String> {
         filter["dueDate"] = serde_json::json!({"lt": today});
     }
 
+    if let Some(ref since) = opts.canceled_since {
+        apply_canceled_since(&mut filter, since)?;
+    }
+
     let limit = if opts.all {
         250 // Linear max
     } else {
@@ -163,6 +167,16 @@ pub fn run(config: &Config, opts: &ListOpts) -> Result<(), String> {
     Ok(())
 }
 
+/// `--canceled-since DATE`: canceled (or duplicate) issues canceled on or
+/// after that day. Replaces the state filter, which would hide them.
+pub(crate) fn apply_canceled_since(filter: &mut serde_json::Value, since: &str) -> Result<(), String> {
+    let date = chrono::NaiveDate::parse_from_str(since, "%Y-%m-%d")
+        .map_err(|_| format!("--canceled-since expects YYYY-MM-DD, got \"{since}\""))?;
+    filter["canceledAt"] = serde_json::json!({"gte": format!("{date}T00:00:00.000Z")});
+    filter["state"] = serde_json::json!({"type": {"in": ["canceled"]}});
+    Ok(())
+}
+
 /// Client-side ordering for the keys Linear cannot sort by.
 pub(crate) fn order_issues(issues: &[serde_json::Value], sort: SortKey) -> Vec<&serde_json::Value> {
     let mut sorted: Vec<&serde_json::Value> = issues.iter().collect();
@@ -184,6 +198,29 @@ pub(crate) fn order_issues(issues: &[serde_json::Value], sort: SortKey) -> Vec<&
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_canceled_since_filter_matches_only_recent_cancellations() {
+        use crate::client::GraphQLClient;
+        let fake = crate::fake_linear::FakeLinear::new();
+        let old = fake.add_issue("old", None, 0.0);
+        let new = fake.add_issue("new", None, 1.0);
+        let open = fake.add_issue("open", None, 2.0);
+        {
+            let mut s = fake.state.borrow_mut();
+            for (i, at) in [(0, "2026-09-29T19:27:01.000Z"), (1, "2026-11-27T10:00:00.000Z")] {
+                s.issues[i].state = "state-XA-canceled".into();
+                s.issues[i].canceled_at = Some(at.into());
+            }
+        }
+        let mut filter = serde_json::json!({"state": {"type": {"in": ["backlog"]}}});
+        apply_canceled_since(&mut filter, "2026-11-01").unwrap();
+        let data = fake.query(crate::queries::ISSUES_QUERY, serde_json::json!({"filter": filter, "first": 50})).unwrap();
+        let keys: Vec<&str> = data["issues"]["nodes"].as_array().unwrap().iter().map(|n| n["identifier"].as_str().unwrap()).collect();
+        assert_eq!(keys, [new.as_str()]);
+        let _ = (old, open);
+        assert!(apply_canceled_since(&mut filter, "yesterday").is_err());
+    }
 
     #[test]
     fn test_list_manual_sort_client_side() {

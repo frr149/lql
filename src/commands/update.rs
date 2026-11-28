@@ -230,7 +230,7 @@ mod tests {
         let st = |id: &str, name: &str, ty: &str| StateInfo {
             id: id.into(),
             name: name.into(),
-            state_type: ty.into(),
+            state_type: crate::domain::status::StateType::parse(ty).unwrap(),
         };
         let team = TeamInfo {
             id: "team-uuid".into(),

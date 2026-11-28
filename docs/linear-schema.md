@@ -248,3 +248,13 @@ Values: createdAt, updatedAt
 
 ## IssueRelationType (ENUM)
 Values: blocks, duplicate, related, similar
+
+## Status enums (introspected 2026-11-28, used by `domain::status`)
+
+- `InitiativeStatus` (ENUM): Proposed, Planned, Active, Completed, Canceled
+- `ProjectStatusType` (ENUM): backlog, planned, started, paused, completed, canceled
+  (a project's status is set with `ProjectUpdateInput.statusId`, the id of a
+  `projectStatuses` node of that type)
+- Workflow state `type`: triage, backlog, unstarted, started, completed, canceled
+- `IssueHistory` records state, project, assignee, title, priority, due date,
+  labels and relation changes; it does **not** record `sortOrder` changes.

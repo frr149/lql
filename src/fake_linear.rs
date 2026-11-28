@@ -462,6 +462,10 @@ fn root_of(query: &str) -> Option<&'static str> {
         (q::PROJECT_BY_REF_QUERY, "projectByRef"),
         (q::PROJECT_ORDER_QUERY, "projectOrder"),
         (q::EPIC_RELATIONS_QUERY, "projectRelations"),
+        (q::PROJECT_STATUSES_QUERY, "projectStatuses"),
+        (q::ISSUE_HISTORY_QUERY, "issueHistory"),
+        (q::FILE_UPLOAD_MUTATION, "fileUpload"),
+        (q::ATTACHMENT_CREATE_MUTATION, "attachmentCreate"),
     ];
     table.iter().find(|(text, _)| *text == query).map(|(_, r)| *r)
 }
@@ -840,8 +844,9 @@ impl FakeLinear {
                 if let Some(n) = input["name"].as_str() {
                     p.name = n.into();
                 }
-                if let Some(st) = input["statusType"].as_str() {
-                    p.status_type = st.into();
+                if let Some(st) = input["statusId"].as_str() {
+                    // Fake status ids are "project-status-<type>".
+                    p.status_type = st.trim_start_matches("project-status-").into();
                 }
                 let p = p.clone();
                 Ok(json!({"projectUpdate": {"success": true, "project": {
@@ -867,6 +872,51 @@ impl FakeLinear {
                 Ok(json!({"issueLabelDelete": {"success": true}}))
             }
             "viewer" => Ok(json!({"viewer": {"id": "user-1", "name": "Name 1", "email": "user-1@example.com"}})),
+            "projectStatuses" => {
+                let nodes: Vec<Value> = ["backlog", "planned", "started", "paused", "completed", "canceled"]
+                    .iter()
+                    .map(|t| json!({"id": format!("project-status-{t}"), "name": t, "type": t}))
+                    .collect();
+                Ok(json!({"projectStatuses": {"nodes": nodes}}))
+            }
+            "issueHistory" => {
+                let s = self.state.borrow();
+                let found: Vec<Value> = s
+                    .issues
+                    .iter()
+                    .filter(|i| self.matches(&s, i, &vars["filter"]))
+                    .take(1)
+                    .map(|i| {
+                        let key = format!("{}-{}", i.team, i.number);
+                        let mut nodes: Vec<Value> = s
+                            .history
+                            .iter()
+                            .filter(|(k, _)| k == &key)
+                            .map(|(_, h)| h.clone())
+                            .collect();
+                        // Linear lists the most recent first.
+                        nodes.reverse();
+                        let st = s.state_of(&i.team, &i.state).map(|x| x.name.clone());
+                        json!({"identifier": key, "state": {"name": st}, "history": {"nodes": nodes}})
+                    })
+                    .collect();
+                Ok(json!({"issues": {"nodes": found}}))
+            }
+            "fileUpload" => Ok(json!({"fileUpload": {"success": true, "uploadFile": {
+                "uploadUrl": "https://upload.linear.example/put/1",
+                "assetUrl": format!("https://linear.example/asset/{}", vars["filename"].as_str().unwrap_or("f")),
+                "headers": [{"key": "x-test", "value": "1"}]}}})),
+            "attachmentCreate" => {
+                let input = &vars["input"];
+                let mut s = self.state.borrow_mut();
+                let id = s.new_id("attachment");
+                s.attachments.push((
+                    input["issueId"].as_str().unwrap_or("").into(),
+                    input["title"].as_str().unwrap_or("").into(),
+                    input["url"].as_str().unwrap_or("").into(),
+                ));
+                Ok(json!({"attachmentCreate": {"success": true, "attachment": {"id": id, "title": input["title"], "url": input["url"]}}}))
+            }
             other => panic!("FakeLinear has no handler for root {other}"),
         }
     }
@@ -994,6 +1044,7 @@ impl FakeLinear {
             .iter()
             .position(|i| i.uuid == id || format!("{}-{}", i.team, i.number) == id)
             .ok_or("Linear API error: Entity not found")?;
+        let before = s.issues[idx].clone();
         if input["stateId"].is_string() {
             let st = input["stateId"].as_str().unwrap().to_string();
             let team = s.issues[idx].team.clone();
@@ -1041,7 +1092,24 @@ impl FakeLinear {
         }
         s.issues[idx].updated_at = now.clone();
         let key = format!("{}-{}", s.issues[idx].team, s.issues[idx].number);
-        s.history.push((key, input.clone()));
+        let after = s.issues[idx].clone();
+        let name_of_state = |st: &State, i: &FakeIssue| st.state_of(&i.team, &i.state).map(|x| x.name.clone());
+        let name_of_project = |st: &State, p: &Option<String>| {
+            p.as_ref().and_then(|id| st.projects.iter().find(|x| &x.id == id)).map(|x| x.name.clone())
+        };
+        let entry = json!({
+            "createdAt": now,
+            "actor": {"name": "Name 1"},
+            "fromState": if before.state != after.state { json!({"name": name_of_state(&s, &before)}) } else { Value::Null },
+            "toState": if before.state != after.state { json!({"name": name_of_state(&s, &after)}) } else { Value::Null },
+            "fromProject": if before.project != after.project { json!({"name": name_of_project(&s, &before.project)}) } else { Value::Null },
+            "toProject": if before.project != after.project { json!({"name": name_of_project(&s, &after.project)}) } else { Value::Null },
+            "fromTitle": if before.title != after.title { json!(before.title) } else { Value::Null },
+            "toTitle": if before.title != after.title { json!(after.title) } else { Value::Null },
+            "fromDueDate": if before.due != after.due { json!(before.due) } else { Value::Null },
+            "toDueDate": if before.due != after.due { json!(after.due) } else { Value::Null },
+        });
+        s.history.push((key, entry));
         let issue = s.issues[idx].clone();
         let node = self.issue_node(&s, &issue);
         Ok(json!({"issueUpdate": {"success": true, "issue": node}}))

@@ -49,6 +49,42 @@ pub enum Command {
     Project(ProjectOpts),
     /// Execute a raw GraphQL query
     Raw(RawOpts),
+    /// List a team's workflow states and their type
+    States(StatesOpts),
+    /// Upload a file and attach it to an issue
+    Attach(AttachOpts),
+    /// Show an issue's change history (state, project, title, due)
+    History(HistoryOpts),
+}
+
+#[derive(Parser, Debug)]
+pub struct StatesOpts {
+    /// Team (overrides auto-detect)
+    #[arg(long)]
+    pub team: Option<String>,
+    /// Output as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Parser, Debug)]
+pub struct AttachOpts {
+    /// Issue ID (e.g. PROD-587)
+    pub issue_id: IssueKey,
+    /// File to upload
+    pub file: String,
+    /// Attachment title (default: the file name)
+    #[arg(long)]
+    pub title: Option<String>,
+}
+
+#[derive(Parser, Debug)]
+pub struct HistoryOpts {
+    /// Issue ID (e.g. PROD-587)
+    pub issue_id: IssueKey,
+    /// Output as JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Parser, Debug)]
@@ -100,6 +136,10 @@ pub struct ListOpts {
     /// Filter by priority (accepts names: urgent, high, medium, low)
     #[arg(long)]
     pub priority: Option<String>,
+
+    /// Only issues canceled on or after this date (YYYY-MM-DD)
+    #[arg(long, value_name = "DATE")]
+    pub canceled_since: Option<String>,
 
     #[arg(long, hide = true)]
     pub no_pager: bool,
@@ -595,6 +635,10 @@ pub struct EpicUpdateOpts {
     #[arg(long)]
     pub target_date: Option<String>,
 
+    /// Set the status of the epic and of its backing project together
+    #[arg(long, value_enum, ignore_case = true)]
+    pub status: Option<crate::domain::status::EpicStatus>,
+
     /// Output as JSON
     #[arg(long)]
     pub json: bool,
@@ -764,6 +808,9 @@ pub fn command_prefers_machine_mode(command: &Command) -> bool {
             None => opts.json,
         },
         Command::Comments(opts) => opts.json,
+        Command::States(opts) => opts.json,
+        Command::History(opts) => opts.json,
+        Command::Attach(_) => false,
         Command::Comment(_)
         | Command::Relate(_)
         | Command::Unlink(_)

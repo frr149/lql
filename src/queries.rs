@@ -156,6 +156,97 @@ query EpicRelations($projectId: ID!, $first: Int, $after: String) {
 }
 "#;
 
+/// Workspace project statuses (to set a project's status by type).
+pub const PROJECT_STATUSES_QUERY: &str = r#"
+query ProjectStatuses {
+  projectStatuses {
+    nodes {
+      id
+      name
+      type
+    }
+  }
+}
+"#;
+
+/// History of one issue (state, project, assignee, title, priority, due).
+/// Linear's history does not record `sortOrder` changes.
+pub const ISSUE_HISTORY_QUERY: &str = r#"
+query IssueHistory($filter: IssueFilter) {
+  issues(filter: $filter, first: 1) {
+    nodes {
+      identifier
+      state {
+        name
+      }
+      history(first: 100) {
+        nodes {
+          createdAt
+          actor {
+            name
+          }
+          fromState {
+            name
+          }
+          toState {
+            name
+          }
+          fromProject {
+            name
+          }
+          toProject {
+            name
+          }
+          fromAssignee {
+            name
+          }
+          toAssignee {
+            name
+          }
+          fromTitle
+          toTitle
+          fromPriority
+          toPriority
+          fromDueDate
+          toDueDate
+        }
+      }
+    }
+  }
+}
+"#;
+
+/// Step 1 of `lql attach`: ask Linear for a signed upload URL.
+pub const FILE_UPLOAD_MUTATION: &str = r#"
+mutation FileUpload($contentType: String!, $filename: String!, $size: Int!) {
+  fileUpload(contentType: $contentType, filename: $filename, size: $size) {
+    success
+    uploadFile {
+      uploadUrl
+      assetUrl
+      headers {
+        key
+        value
+      }
+    }
+  }
+}
+"#;
+
+/// Step 3 of `lql attach`: link the uploaded asset to the issue.
+pub const ATTACHMENT_CREATE_MUTATION: &str = r#"
+mutation AttachmentCreate($input: AttachmentCreateInput!) {
+  attachmentCreate(input: $input) {
+    success
+    attachment {
+      id
+      title
+      url
+    }
+  }
+}
+"#;
+
 /// Crear issue
 pub const CREATE_MUTATION: &str = r#"
 mutation CreateIssue($input: IssueCreateInput!) {
@@ -595,6 +686,9 @@ mutation UpdateProject($id: String!, $input: ProjectUpdateInput!) {
       id
       slugId
       name
+      status {
+        type
+      }
       description
       content
       url

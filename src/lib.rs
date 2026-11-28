@@ -58,6 +58,9 @@ pub fn run() -> i32 {
         cli::Command::Epic(opts) => commands::epic::run(&config, &opts),
         cli::Command::Project(opts) => commands::project::run(&config, &opts),
         cli::Command::Raw(opts) => commands::raw::run(&config, &opts),
+        cli::Command::States(opts) => commands::states::run(&config, &opts),
+        cli::Command::Attach(opts) => commands::attach::run(&config, &opts),
+        cli::Command::History(opts) => commands::history::run(&config, &opts),
     };
 
     if let Err(e) = result {

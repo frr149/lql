@@ -484,9 +484,33 @@ pub(crate) fn add_output(client: &dyn GraphQLClient, opts: &EpicAddOpts) -> Resu
 
 fn run_update(config: &Config, opts: &EpicUpdateOpts) -> Result<(), String> {
     let client = Client::new(&config.auth)?;
-    let inputs = build_epic_update_inputs(opts)?;
+    println!("{}", update_output(&client, opts)?);
+    Ok(())
+}
 
-    let epic = find_epic_by_ref(&client, &opts.epic_id)?;
+/// Project status id for a status type, from the workspace's statuses.
+fn project_status_id(
+    client: &dyn GraphQLClient,
+    wanted: crate::domain::status::ProjectStatusType,
+) -> Result<String, String> {
+    let data = client.query_no_vars(crate::queries::PROJECT_STATUSES_QUERY)?;
+    let nodes = data["projectStatuses"]["nodes"].as_array().ok_or("Could not read project statuses")?;
+    for n in nodes {
+        let ty: Option<crate::domain::status::ProjectStatusType> = serde_json::from_value(n["type"].clone()).ok();
+        if ty == Some(wanted) {
+            return n["id"].as_str().map(str::to_string).ok_or_else(|| "project status without id".into());
+        }
+    }
+    Err(format!("The workspace has no project status of type {wanted:?}"))
+}
+
+pub(crate) fn update_output(client: &dyn GraphQLClient, opts: &EpicUpdateOpts) -> Result<String, String> {
+    let mut inputs = build_epic_update_inputs(opts)?;
+    if let Some(ps) = inputs.project_status {
+        inputs.project["statusId"] = Value::String(project_status_id(client, ps)?);
+    }
+
+    let epic = find_epic_by_ref(client, &opts.epic_id)?;
     let epic_id = epic
         .get("id")
         .and_then(|v| v.as_str())
@@ -504,8 +528,12 @@ fn run_update(config: &Config, opts: &EpicUpdateOpts) -> Result<(), String> {
     let project_id = require_backing_project_id(&epic, &epic_slug)?;
 
     let updated_initiative =
-        run_initiative_update(&client, &epic_id, &inputs.initiative, &epic_slug)?;
-    let updated_project = run_project_update(&client, &project_id, &inputs.project)?;
+        run_initiative_update(client, &epic_id, &inputs.initiative, &epic_slug)?;
+    let updated_project = if inputs.project.as_object().is_some_and(|o| !o.is_empty()) {
+        run_project_update(client, &project_id, &inputs.project)?
+    } else {
+        Value::Null
+    };
 
     if opts.json {
         let payload = serde_json::json!({
@@ -513,18 +541,19 @@ fn run_update(config: &Config, opts: &EpicUpdateOpts) -> Result<(), String> {
             "project": updated_project,
             "fields": inputs.fields,
         });
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&payload).unwrap_or_default()
-        );
+        Ok(serde_json::to_string_pretty(&payload).unwrap_or_default())
     } else {
-        println!(
-            "{}",
-            format::format_epic_updated(&epic_slug, &inputs.fields)
-        );
+        let mut out = format::format_epic_updated(&epic_slug, &inputs.fields);
+        if inputs.project_status.is_some() {
+            // Confirmation read from the responses, not from the request.
+            out.push_str(&format!(
+                "\n  status: epic {} | project {}",
+                updated_initiative["status"].as_str().unwrap_or("?"),
+                updated_project["status"]["type"].as_str().unwrap_or("?")
+            ));
+        }
+        Ok(out)
     }
-
-    Ok(())
 }
 
 fn run_comment(config: &Config, opts: &EpicCommentOpts) -> Result<(), String> {
@@ -583,6 +612,8 @@ pub(crate) struct EpicUpdateInputs {
     pub initiative: Value,
     pub project: Value,
     pub fields: Vec<String>,
+    /// Resolved to a `statusId` against the workspace's project statuses.
+    pub project_status: Option<crate::domain::status::ProjectStatusType>,
 }
 
 /// Translates `EpicUpdateOpts` into the two `*UpdateInput` payloads.
@@ -636,10 +667,18 @@ pub(crate) fn build_epic_update_inputs(opts: &EpicUpdateOpts) -> Result<EpicUpda
         fields.push("targetDate".to_string());
     }
 
+    let mut project_status = None;
+    if let Some(status) = opts.status {
+        let (ini, proj) = crate::domain::status::epic_status_targets(status);
+        initiative.insert("status".to_string(), Value::String(ini.api_name().to_string()));
+        project_status = Some(proj);
+        fields.push("status".to_string());
+    }
+
     if fields.is_empty() {
         return Err(
             "No update fields provided. Pass at least one of --title, --description, \
-             --description-file, --summary, --target-date."
+             --description-file, --summary, --target-date, --status."
                 .to_string(),
         );
     }
@@ -648,6 +687,7 @@ pub(crate) fn build_epic_update_inputs(opts: &EpicUpdateOpts) -> Result<EpicUpda
         initiative: Value::Object(initiative),
         project: Value::Object(project),
         fields,
+        project_status,
     })
 }
 
@@ -1551,6 +1591,19 @@ mod tests {
     // docs/epic-update-contract.md.
     // ===================================================================
 
+    #[test]
+    fn test_epic_update_status_sets_both_levels() {
+        let fake = FakeLinear::new();
+        let (epic, p) = fake.add_epic("E");
+        let mut opts = empty_update_opts(&epic);
+        opts.status = Some(crate::domain::status::EpicStatus::Canceled);
+        let out = update_output(&fake, &opts).unwrap();
+        let s = fake.state.borrow();
+        assert_eq!(s.initiatives[0].status, "Canceled");
+        assert_eq!(s.projects.iter().find(|x| x.id == p).unwrap().status_type, "canceled");
+        assert!(out.contains("status: epic Canceled | project canceled"), "{out}");
+    }
+
     fn empty_update_opts(epic_id: &str) -> EpicUpdateOpts {
         EpicUpdateOpts {
             epic_id: epic_id.to_string(),
@@ -1559,6 +1612,7 @@ mod tests {
             description_file: None,
             summary: None,
             target_date: None,
+            status: None,
             json: false,
         }
     }

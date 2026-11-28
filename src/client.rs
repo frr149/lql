@@ -148,6 +148,25 @@ impl GraphQLClient for Client {
     }
 }
 
+/// HTTP PUT of raw bytes to a signed upload URL (step 2 of `lql attach`).
+pub fn put_bytes(
+    url: &str,
+    headers: &[(String, String)],
+    content_type: &str,
+    body: Vec<u8>,
+) -> Result<u16, String> {
+    let client = reqwest::blocking::Client::new();
+    let mut req = client
+        .put(url)
+        .header("Content-Type", content_type)
+        .header("Cache-Control", "public, max-age=31536000");
+    for (k, v) in headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    let resp = req.body(body).send().map_err(|e| format!("Upload failed: {e}"))?;
+    Ok(resp.status().as_u16())
+}
+
 /// Metadata cacheada de Linear (teams, states, labels, projects)
 /// Se fetchea una vez por ejecución y se reutiliza
 #[derive(Debug, Clone)]
@@ -170,7 +189,7 @@ pub struct TeamInfo {
 pub struct StateInfo {
     pub id: String,
     pub name: String,
-    pub state_type: String,
+    pub state_type: crate::domain::status::StateType,
 }
 
 #[derive(Debug, Clone)]
@@ -222,7 +241,8 @@ impl LinearMeta {
     }
 
     pub fn find_state<'a>(&self, team: &'a TeamInfo, state_type: &str) -> Option<&'a StateInfo> {
-        team.states.iter().find(move |s| s.state_type == state_type)
+        let wanted = crate::domain::status::StateType::parse(state_type)?;
+        team.states.iter().find(move |s| s.state_type == wanted)
     }
 
     /// Resolve a workflow state for a MUTATION (a singular target).
@@ -251,7 +271,7 @@ impl LinearMeta {
         let in_category: Vec<&StateInfo> = team
             .states
             .iter()
-            .filter(|s| s.state_type == category)
+            .filter(|s| crate::domain::status::StateType::parse(&category) == Some(s.state_type))
             .collect();
         match in_category.as_slice() {
             [only] => Ok(only),
@@ -377,22 +397,24 @@ fn parse_teams(data: &Value) -> Result<Vec<TeamInfo>, String> {
         let key = get_str(t, "key")?;
         let name = get_str(t, "name")?;
 
-        let states = t
+        let mut states = Vec::new();
+        for s in t
             .get("states")
             .and_then(|s| s.get("nodes"))
             .and_then(|n| n.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|s| {
-                        Some(StateInfo {
-                            id: s.get("id")?.as_str()?.to_string(),
-                            name: s.get("name")?.as_str()?.to_string(),
-                            state_type: s.get("type")?.as_str()?.to_string(),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+            .into_iter()
+            .flatten()
+        {
+            let raw_type = get_str(s, "type")?;
+            // A state type outside the schema fails loud (never dropped).
+            let state_type = crate::domain::status::StateType::parse(&raw_type)
+                .ok_or_else(|| format!("Unknown workflow state type from Linear: {raw_type}"))?;
+            states.push(StateInfo {
+                id: get_str(s, "id")?,
+                name: get_str(s, "name")?,
+                state_type,
+            });
+        }
 
         let projects = t
             .get("projects")
@@ -736,7 +758,7 @@ mod tests {
         let prod = meta.find_team("PROD").unwrap();
         let state = meta.find_state(prod, "backlog");
         assert!(state.is_some());
-        assert_eq!(state.unwrap().state_type, "backlog");
+        assert_eq!(state.unwrap().state_type, crate::domain::status::StateType::Backlog);
     }
 
     #[test]
