@@ -819,8 +819,19 @@ fn extract_epic_issues(epic: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// The `issueCount` lql attached to each project (`epic list`), or else the
+/// issue nodes nested under them (`epic view`).
 fn extract_epic_issue_count(epic: &Value) -> usize {
-    extract_epic_issues(epic).len()
+    let projects = epic["projects"]["nodes"].as_array();
+    let counted: Option<u64> = projects.and_then(|ps| {
+        ps.iter()
+            .map(|p| p["issueCount"].as_u64())
+            .sum::<Option<u64>>()
+    });
+    match counted {
+        Some(n) if projects.is_some_and(|ps| !ps.is_empty()) => n as usize,
+        _ => extract_epic_issues(epic).len(),
+    }
 }
 
 fn epic_status_machine(epic: &Value) -> String {

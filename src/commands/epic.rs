@@ -289,16 +289,48 @@ fn create_epic(
 
 fn run_list(config: &Config, opts: &EpicListOpts) -> Result<(), String> {
     let client = Client::new(&config.auth)?;
-    let mut filter = serde_json::json!({});
-    if let Some(team) = opts.team.as_deref() {
-        filter["teams"] = serde_json::json!({"some": {"key": {"eq": team.to_uppercase()}}});
-    }
+    println!("{}", list_output(&client, opts)?);
+    Ok(())
+}
 
+/// The whole `epic list` output, without I/O: testable against `FakeLinear`.
+pub(crate) fn list_output(
+    client: &dyn GraphQLClient,
+    opts: &EpicListOpts,
+) -> Result<String, String> {
     let limit = if opts.all {
         250
     } else {
         opts.limit.unwrap_or(50)
     };
+    let epics = fetch_epics(client, opts.team.as_deref(), limit)?;
+
+    if opts.json {
+        Ok(epics
+            .iter()
+            .map(format::format_epic_json)
+            .collect::<Vec<_>>()
+            .join("\n"))
+    } else {
+        let refs: Vec<&Value> = epics.iter().collect();
+        Ok(format!(
+            "{}\n{}",
+            format::format_epics_toon(&refs),
+            format::format_epics_footer(&epics, limit)
+        ))
+    }
+}
+
+/// Up to `limit` epics, most recently updated first.
+fn fetch_epics(
+    client: &dyn GraphQLClient,
+    team: Option<&str>,
+    limit: u32,
+) -> Result<Vec<Value>, String> {
+    let mut filter = serde_json::json!({});
+    if let Some(team) = team {
+        filter["teams"] = serde_json::json!({"some": {"key": {"eq": team.to_uppercase()}}});
+    }
     let data = client.query(
         crate::queries::INITIATIVES_QUERY,
         serde_json::json!({
@@ -307,25 +339,70 @@ fn run_list(config: &Config, opts: &EpicListOpts) -> Result<(), String> {
             "orderBy": "updatedAt",
         }),
     )?;
-
     let epics = data
         .get("initiatives")
         .and_then(|i| i.get("nodes"))
         .and_then(|n| n.as_array())
-        .ok_or("Could not parse epics from response")?;
+        .ok_or("Could not parse epics from response")?
+        .clone();
+    attach_issue_counts(client, epics)
+}
 
-    if opts.json {
-        for epic in epics {
-            println!("{}", format::format_epic_json(epic));
+/// Sets `issueCount` on every project node of `epics`, from a few root-level
+/// pages of issues (never one request per epic: Linear's complexity budget).
+fn attach_issue_counts(
+    client: &dyn GraphQLClient,
+    mut epics: Vec<Value>,
+) -> Result<Vec<Value>, String> {
+    let project_ids: Vec<String> = epics
+        .iter()
+        .flat_map(|e| {
+            e["projects"]["nodes"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter_map(|p| p["id"].as_str().map(str::to_string))
+        .collect();
+    let mut counts: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+    if !project_ids.is_empty() {
+        let mut after: Option<String> = None;
+        loop {
+            let data = client.query(
+                crate::queries::PROJECT_ISSUE_COUNTS_QUERY,
+                serde_json::json!({
+                    "filter": {"project": {"id": {"in": project_ids}}},
+                    "first": 250,
+                    "after": after,
+                }),
+            )?;
+            let page = &data["issues"];
+            let nodes = page["nodes"]
+                .as_array()
+                .ok_or("Could not parse issue counts from response")?;
+            for n in nodes {
+                if let Some(pid) = n["project"]["id"].as_str() {
+                    *counts.entry(pid.to_string()).or_default() += 1;
+                }
+            }
+            if page["pageInfo"]["hasNextPage"].as_bool() != Some(true) {
+                break;
+            }
+            after = page["pageInfo"]["endCursor"].as_str().map(str::to_string);
+            if after.is_none() {
+                return Err("Linear reported another page without a cursor".into());
+            }
         }
-    } else {
-        let refs: Vec<&Value> = epics.iter().collect();
-        println!("{}", format::format_epics_toon(&refs));
-        let owned: Vec<Value> = epics.to_vec();
-        println!("{}", format::format_epics_footer(&owned, limit));
     }
-
-    Ok(())
+    for epic in &mut epics {
+        if let Some(projects) = epic["projects"]["nodes"].as_array_mut() {
+            for p in projects {
+                let n = p["id"].as_str().and_then(|id| counts.get(id)).copied();
+                p["issueCount"] = serde_json::json!(n.unwrap_or(0));
+            }
+        }
+    }
+    Ok(epics)
 }
 
 fn run_view(config: &Config, opts: &EpicViewOpts) -> Result<(), String> {
@@ -1245,6 +1322,39 @@ fn delete_project(client: &dyn GraphQLClient, project_id: &str) -> Result<(), St
 mod tests {
     use super::*;
     use crate::fake_linear::{FakeLinear, Fault};
+
+    fn list_opts(json: bool) -> EpicListOpts {
+        EpicListOpts {
+            team: None,
+            limit: None,
+            all: true,
+            json,
+        }
+    }
+
+    // 28-nov: `epic list --json` said `issues: 0` for all 37 real epics, which
+    // do have issues: INITIATIVES_QUERY cannot nest `issues` under `projects`
+    // (too complex), so nothing was ever counted.
+    #[test]
+    fn test_epic_list_json_counts_the_issues_of_each_epic() {
+        let fake = FakeLinear::new();
+        let (a, pa) = fake.add_epic("A");
+        let (b, _) = fake.add_epic("B");
+        fake.add_issue("a1", Some(&pa), 1.0);
+        fake.add_issue("a2", Some(&pa), 2.0);
+        fake.add_issue("loose", None, 3.0);
+        let out = list_output(&fake, &list_opts(true)).unwrap();
+        let count = |slug: &str| -> u64 {
+            out.lines()
+                .map(|l| serde_json::from_str::<Value>(l).unwrap())
+                .find(|v| v["id"] == slug)
+                .unwrap()["issues"]
+                .as_u64()
+                .unwrap()
+        };
+        assert_eq!(count(&a), 2, "{out}");
+        assert_eq!(count(&b), 0, "{out}");
+    }
 
     // PR #12 regression (TOOL-128), guarded without the network: a slug ref must
     // NOT add the UUID-validated `id` filter, or Linear rejects it with an

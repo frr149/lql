@@ -514,6 +514,26 @@ query ListInitiatives($filter: InitiativeFilter, $first: Int, $orderBy: Paginati
 }
 "#;
 
+/// How many issues each project has: one root-level `issues` page per 250
+/// issues, never `issues` nested under `projects` (too complex for Linear, see
+/// `INITIATIVE_BY_REF_QUERY`). Only `project { id }` per issue, so the cost is
+/// a few requests for the whole workspace, not one per epic.
+pub const PROJECT_ISSUE_COUNTS_QUERY: &str = r#"
+query ProjectIssueCounts($filter: IssueFilter, $first: Int, $after: String) {
+  issues(filter: $filter, first: $first, after: $after) {
+    nodes {
+      project {
+        id
+      }
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+"#;
+
 /// Buscar epic por slugId / UUID
 ///
 /// Deliberately does NOT nest `issues` under each project: that extra

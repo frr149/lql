@@ -442,6 +442,7 @@ fn root_of(query: &str) -> Option<&'static str> {
     let table: &[(&str, &'static str)] = &[
         (q::META_QUERY, "meta"),
         (q::ISSUES_QUERY, "issues"),
+        (q::PROJECT_ISSUE_COUNTS_QUERY, "issues"),
         (q::CREATE_MUTATION, "issueCreate"),
         (q::UPDATE_MUTATION, "issueUpdate"),
         (q::ISSUE_BY_IDENTIFIER, "issueByIdentifier"),

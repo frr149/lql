@@ -185,7 +185,9 @@ pub enum EpicRef {
 impl FromStr for EpicRef {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let trimmed = s.trim().trim_end_matches('/');
+        let trimmed = s.trim();
+        // Only `/initiative/` or `://` make a URL; any other `/` belongs to a
+        // name ("A/B testing").
         let candidate = if let Some((_, rest)) = trimmed.split_once("/initiative/") {
             rest.split('/').next().unwrap_or(rest)
         } else if trimmed.contains("://") {
@@ -205,7 +207,7 @@ impl FromStr for EpicRef {
         {
             return Ok(EpicRef::Slug(SlugId(candidate.to_string())));
         }
-        if candidate.is_empty() || candidate.contains('/') {
+        if candidate.is_empty() {
             return Err(format!(
                 "Invalid epic reference \"{s}\". Use its slug, UUID, name or Linear URL (see lql epic list)"
             ));
@@ -292,6 +294,20 @@ mod tests {
         );
     }
 
+    // 28-nov: `lql epic view "A/B testing"` failed with "Invalid epic
+    // reference". Only `://` or `/initiative/` make a URL; any other `/` is
+    // part of a name.
+    #[test]
+    fn test_epic_ref_name_may_contain_a_slash() {
+        for name in ["A/B testing", "a/b", "ES/EN: textos", "trailing/"] {
+            assert_eq!(
+                name.parse::<EpicRef>(),
+                Ok(EpicRef::Name(name.into())),
+                "{name:?}"
+            );
+        }
+    }
+
     #[test]
     fn test_epic_ref_parse() {
         assert_eq!(
@@ -308,7 +324,7 @@ mod tests {
             "bac8bf6d-b199-4a74-91a9-657adeac8ab4".parse::<EpicRef>(),
             Ok(EpicRef::Id(_))
         ));
-        for bad in ["", "  ", "https://linear.app/example-org/project/x", "a/b"] {
+        for bad in ["", "  ", "https://linear.app/example-org/project/x"] {
             assert!(
                 bad.parse::<EpicRef>().is_err(),
                 "{bad:?} should be rejected"
