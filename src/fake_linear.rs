@@ -458,6 +458,7 @@ fn root_of(query: &str) -> Option<&'static str> {
         (q::INITIATIVE_UPDATE_MUTATION, "initiativeUpdate"),
         (q::PROJECT_UPDATE_MUTATION, "projectUpdate"),
         (q::PROJECT_BY_REF_QUERY, "projectByRef"),
+        (q::PROJECT_ORDER_QUERY, "projectOrder"),
     ];
     table.iter().find(|(text, _)| *text == query).map(|(_, r)| *r)
 }
@@ -637,10 +638,14 @@ impl FakeLinear {
             "meta" => Ok(self.meta()),
             "issues" | "projectOrder" | "projectRelations" => {
                 let s = self.state.borrow();
+                let filter = match vars["projectId"].as_str() {
+                    Some(p) => json!({"project": {"id": {"eq": p}}}),
+                    None => vars["filter"].clone(),
+                };
                 let mut found: Vec<&FakeIssue> = s
                     .issues
                     .iter()
-                    .filter(|i| self.matches(&s, i, &vars["filter"]))
+                    .filter(|i| self.matches(&s, i, &filter))
                     .collect();
                 if vars["orderBy"].as_str() == Some("createdAt") {
                     found.sort_by(|a, b| b.created_at.cmp(&a.created_at));

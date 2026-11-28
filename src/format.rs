@@ -555,7 +555,7 @@ pub fn format_epics_footer(epics: &[Value], limit: u32) -> String {
     format!("── {count} epics{breakdown}")
 }
 
-pub fn format_epic_view(epic: &Value) -> String {
+pub fn format_epic_view(epic: &Value, show_body: bool) -> String {
     let id = epic.get("slugId").and_then(|v| v.as_str()).unwrap_or("???");
     let title = epic
         .get("name")
@@ -605,11 +605,15 @@ pub fn format_epic_view(epic: &Value) -> String {
                 .filter(|s| !s.is_empty())
         });
     if let Some(body) = body {
-        lines.push("  ─────".to_string());
-        for line in body.lines() {
-            lines.push(format!("  {line}"));
+        if show_body {
+            lines.push("  ─────".to_string());
+            for line in body.lines() {
+                lines.push(format!("  {line}"));
+            }
+            lines.push("  ─────".to_string());
+        } else {
+            lines.push(format!("  body: {} lines (use --body)", body.lines().count()));
         }
-        lines.push("  ─────".to_string());
     }
 
     if !projects.is_empty() {
@@ -652,23 +656,42 @@ pub fn format_epic_view(epic: &Value) -> String {
                 format!(" [{}]", teams.join(","))
             };
             let slug_str = slug.map(|s| format!(" {s}")).unwrap_or_default();
+            // One line per project (id, slug, name, teams, url) so the issue
+            // list starts right after the header.
+            let url_str = url.map(|u| format!(" {u}")).unwrap_or_default();
             lines.push(format!(
-                "  Project: {project_id}{slug_str} \"{name}\"{team_str}"
+                "  Project: {project_id}{slug_str} \"{name}\"{team_str}{url_str}"
             ));
-            if let Some(url) = url {
-                lines.push(format!("    {url}"));
-            }
         }
     }
 
     let issues = extract_epic_issues(epic);
     if !issues.is_empty() {
-        let refs: Vec<&Value> = issues.iter().collect();
-        lines.push(format_issues_toon(&refs));
-        lines.push(format_footer(&issues, None, 250));
+        lines.push(format_ranked_issues_toon(&issues));
+        lines.push(format_footer(&issues, None, u32::MAX));
     }
 
     lines.join("\n")
+}
+
+/// TOON rows with a leading `#` column: the position in the manual order.
+pub fn format_ranked_issues_toon(issues: &[Value]) -> String {
+    let rows: Vec<Value> = issues
+        .iter()
+        .enumerate()
+        .map(|(i, issue)| {
+            let mut row = serde_json::Map::new();
+            row.insert("#".into(), serde_json::json!(issue.get("position").and_then(Value::as_u64).unwrap_or(i as u64 + 1)));
+            if let Value::Object(rest) = format_issue_toon_obj(issue) {
+                row.extend(rest);
+            }
+            Value::Object(row)
+        })
+        .collect();
+    match toon_format::encode_default(&rows) {
+        Ok(toon) => toon,
+        Err(e) => format!("Error encoding TOON: {e}"),
+    }
 }
 
 // --- Helpers ---

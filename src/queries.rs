@@ -61,6 +61,50 @@ query ListIssues($filter: IssueFilter, $first: Int, $orderBy: PaginationOrderBy)
       createdAt
       dueDate
       url
+      sortOrder
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+"#;
+
+/// Issues of one project, for its manual order (`sortOrder`, PRD D1).
+///
+/// Root-level `issues` filtered by project, never nested under `projects`:
+/// that nesting is what Linear rejected as "Query too complex" (28-nov, see
+/// `tests/fixtures/raw_cases/23-epic-order.json`). Paginated by the caller.
+pub const PROJECT_ORDER_QUERY: &str = r#"
+query ProjectOrder($projectId: ID!, $first: Int, $after: String) {
+  issues(filter: {project: {id: {eq: $projectId}}}, first: $first, after: $after) {
+    nodes {
+      id
+      identifier
+      title
+      priority
+      sortOrder
+      state {
+        name
+        type
+      }
+      labels {
+        nodes {
+          name
+        }
+      }
+      project {
+        id
+        name
+      }
+      team {
+        key
+      }
+      createdAt
+      updatedAt
+      dueDate
+      url
     }
     pageInfo {
       hasNextPage

@@ -452,6 +452,10 @@ pub struct EpicViewOpts {
     /// Epic ID (slugId, UUID, or Linear URL)
     pub epic_id: String,
 
+    /// Also print the epic's long body (hidden by default)
+    #[arg(long)]
+    pub body: bool,
+
     /// Output as JSON
     #[arg(long)]
     pub json: bool,

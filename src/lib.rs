@@ -10,6 +10,7 @@ pub mod fake_linear;
 pub mod fixtures;
 pub mod format;
 pub mod middleware;
+pub mod order;
 pub mod queries;
 
 use clap::Parser;

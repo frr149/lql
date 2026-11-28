@@ -175,19 +175,19 @@ fn run_list(config: &Config, opts: &EpicListOpts) -> Result<(), String> {
 
 fn run_view(config: &Config, opts: &EpicViewOpts) -> Result<(), String> {
     let client = Client::new(&config.auth)?;
-    let mut epic = find_epic_by_ref(&client, &opts.epic_id)?;
-    attach_epic_issues(&client, &mut epic)?;
-
-    if opts.json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&epic).unwrap_or_default()
-        );
-    } else {
-        println!("{}", format::format_epic_view(&epic));
-    }
-
+    println!("{}", view_output(&client, opts)?);
     Ok(())
+}
+
+/// The whole `epic view` output, without I/O: testable against `FakeLinear`.
+pub(crate) fn view_output(client: &dyn GraphQLClient, opts: &EpicViewOpts) -> Result<String, String> {
+    let mut epic = find_epic_by_ref(client, &opts.epic_id)?;
+    attach_epic_issues(client, &mut epic)?;
+    if opts.json {
+        Ok(serde_json::to_string_pretty(&epic).unwrap_or_default())
+    } else {
+        Ok(format::format_epic_view(&epic, opts.body))
+    }
 }
 
 fn run_add(config: &Config, opts: &EpicAddOpts) -> Result<(), String> {
@@ -638,64 +638,25 @@ fn find_epic_by_ref(client: &dyn GraphQLClient, epic_ref: &str) -> Result<Value,
 /// budget. `epic view` fetches them here instead, with a flat, project-filtered
 /// `ISSUES_QUERY` that stays comfortably within budget.
 fn attach_epic_issues(client: &dyn GraphQLClient, epic: &mut Value) -> Result<(), String> {
-    let project_ids: Vec<String> = epic
-        .get("projects")
-        .and_then(|p| p.get("nodes"))
-        .and_then(|n| n.as_array())
-        .map(|nodes| {
-            nodes
-                .iter()
-                .filter_map(|p| p.get("id").and_then(|v| v.as_str()).map(ToOwned::to_owned))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    if project_ids.is_empty() {
-        return Ok(());
-    }
-
-    let data = client.query(
-        crate::queries::ISSUES_QUERY,
-        serde_json::json!({
-            "filter": { "project": { "id": { "in": project_ids } } },
-            "first": 250,
-            "orderBy": "updatedAt",
-        }),
-    )?;
-
-    let issues = data
-        .get("issues")
-        .and_then(|i| i.get("nodes"))
-        .and_then(|n| n.as_array())
-        .cloned()
-        .unwrap_or_default();
-
-    if let Some(projects) = epic
+    let Some(projects) = epic
         .get_mut("projects")
         .and_then(|p| p.get_mut("nodes"))
         .and_then(|n| n.as_array_mut())
-    {
-        for project in projects {
-            let project_id = project
-                .get("id")
-                .and_then(|v| v.as_str())
-                .map(ToOwned::to_owned);
-            let project_issues: Vec<Value> = issues
-                .iter()
-                .filter(|issue| {
-                    issue
-                        .get("project")
-                        .and_then(|p| p.get("id"))
-                        .and_then(|v| v.as_str())
-                        .map(ToOwned::to_owned)
-                        == project_id
-                })
-                .cloned()
-                .collect();
-            project["issues"] = serde_json::json!({ "nodes": project_issues });
+    else {
+        return Ok(());
+    };
+    for project in projects {
+        let Some(project_id) = project.get("id").and_then(|v| v.as_str()).map(str::to_string) else {
+            continue;
+        };
+        // Manual order (PRD D1): ascending sortOrder, all pages.
+        let mut nodes = crate::order::fetch_project_nodes(client, &project_id)?;
+        for (i, node) in nodes.iter_mut().enumerate() {
+            node["position"] = serde_json::json!(i + 1);
+            node["sort_order"] = node["sortOrder"].clone();
         }
+        project["issues"] = serde_json::json!({ "nodes": nodes });
     }
-
     Ok(())
 }
 
@@ -1001,6 +962,107 @@ mod tests {
         assert!(name.chars().count() <= 80);
         // Must not panic or split a multi-byte char — round-tripping proves it.
         assert!(name.is_char_boundary(name.len()));
+    }
+
+    // --- T01: `epic view` shows the real order, compact ---
+
+    fn view_opts(epic: &str) -> EpicViewOpts {
+        EpicViewOpts {
+            epic_id: epic.to_string(),
+            body: false,
+            json: false,
+        }
+    }
+
+    /// Issue rows of the TOON list, in printed order.
+    fn listed_keys(out: &str) -> Vec<String> {
+        out.lines()
+            .filter_map(|l| l.split('"').nth(1))
+            .filter(|k| crate::domain::ids::looks_like_issue_key(k))
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn test_epic_view_orders_by_sort_order_not_updated_at() {
+        let fake = FakeLinear::new();
+        let (epic, p) = fake.add_epic("E");
+        // Added (and so updated) in this order; sortOrder says the reverse.
+        let a = fake.add_issue("a", Some(&p), 30.0);
+        let b = fake.add_issue("b", Some(&p), 10.0);
+        let c = fake.add_issue("c", Some(&p), 20.0);
+        let out = view_output(&fake, &view_opts(&epic)).unwrap();
+        assert_eq!(listed_keys(&out), [b.clone(), c.clone(), a.clone()]);
+        // A position column 1..N.
+        let row_b = out.lines().find(|l| l.contains(&format!("\"{b}\""))).unwrap();
+        assert!(row_b.trim_start().starts_with("1,"), "{row_b}");
+    }
+
+    #[test]
+    fn test_epic_view_hides_body_by_default() {
+        let fake = FakeLinear::new();
+        let (epic, p) = fake.add_epic("E");
+        fake.add_issue("a", Some(&p), 1.0);
+        let out = view_output(&fake, &view_opts(&epic)).unwrap();
+        assert!(!out.contains("Line 2"), "{out}");
+        assert!(out.contains("body: 3 lines (use --body)"), "{out}");
+        let list_at = out.lines().position(|l| l.contains("]{")).unwrap_or_else(|| panic!("{out}"));
+        assert!(list_at < 6, "list must start before line 6:\n{out}");
+    }
+
+    #[test]
+    fn test_epic_view_body_flag_shows_full_body() {
+        let fake = FakeLinear::new();
+        let (epic, _) = fake.add_epic("E");
+        let mut opts = view_opts(&epic);
+        opts.body = true;
+        let out = view_output(&fake, &opts).unwrap();
+        assert!(out.contains("Line 1") && out.contains("Line 2") && out.contains("Line 3"), "{out}");
+    }
+
+    #[test]
+    fn test_project_order_query_paginates() {
+        let fake = FakeLinear::new();
+        let (epic, p) = fake.add_epic("E");
+        for i in 0..5 {
+            fake.add_issue("x", Some(&p), f64::from(i));
+        }
+        fake.adverse(|a| a.page_size = Some(2));
+        let out = view_output(&fake, &view_opts(&epic)).unwrap();
+        assert_eq!(listed_keys(&out).len(), 5, "{out}");
+        assert_eq!(fake.calls().iter().filter(|c| *c == "projectOrder").count(), 3);
+    }
+
+    #[test]
+    fn test_epic_view_json_has_position_and_sort_order() {
+        let fake = FakeLinear::new();
+        let (epic, p) = fake.add_epic("E");
+        fake.add_issue("a", Some(&p), 5.0);
+        fake.add_issue("b", Some(&p), -5.0);
+        let mut opts = view_opts(&epic);
+        opts.json = true;
+        let v: Value = serde_json::from_str(&view_output(&fake, &opts).unwrap()).unwrap();
+        let issues = &v["projects"]["nodes"][0]["issues"]["nodes"];
+        assert_eq!(issues[0]["position"], 1);
+        assert_eq!(issues[0]["sort_order"], -5.0);
+        assert_eq!(issues[1]["position"], 2);
+    }
+
+    #[test]
+    fn test_epic_view_fixture_28nov_order() {
+        // The real order of 28-nov (anonymized): 8 new issues above the 7 that
+        // had been ordered by hand, then the 2 moved in with update --project.
+        let f = crate::fixtures::Fixture::<crate::fixtures::Anonymized>::load("epic_order_28nov.json");
+        let nodes = f.json()["response"]["issues"]["nodes"].as_array().unwrap().clone();
+        let fake = FakeLinear::new();
+        let (epic, p) = fake.add_epic("E");
+        let mut expected = Vec::new();
+        for n in &nodes {
+            expected.push(fake.add_issue("x", Some(&p), n["sortOrder"].as_f64().unwrap()));
+        }
+        let out = view_output(&fake, &view_opts(&epic)).unwrap();
+        // The fixture is listed in sortOrder already; the view must keep it.
+        assert_eq!(listed_keys(&out), expected);
     }
 
     // --- Bug 3: `epic create` is atomic; a partial failure leaves no orphan ---
