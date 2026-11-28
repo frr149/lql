@@ -51,16 +51,31 @@ pub(crate) fn history_output(
         .get(0)
         .cloned()
         .ok_or_else(|| format!("{key} not found."))?;
-    let entries = issue["history"]["nodes"].as_array().cloned().unwrap_or_default();
+    let entries = issue["history"]["nodes"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     if json {
         return Ok(serde_json::to_string_pretty(&entries).unwrap_or_default());
     }
-    let mut lines = vec![format!("{key} history (newest first; Linear does not record position changes)")];
+    let mut lines = vec![format!(
+        "{key} history (newest first; Linear does not record position changes)"
+    )];
     for e in &entries {
         let parts: Vec<String> = [
             change(e, "state", &["fromState", "name"], &["toState", "name"]),
-            change(e, "project", &["fromProject", "name"], &["toProject", "name"]),
-            change(e, "assignee", &["fromAssignee", "name"], &["toAssignee", "name"]),
+            change(
+                e,
+                "project",
+                &["fromProject", "name"],
+                &["toProject", "name"],
+            ),
+            change(
+                e,
+                "assignee",
+                &["fromAssignee", "name"],
+                &["toAssignee", "name"],
+            ),
             change(e, "title", &["fromTitle"], &["toTitle"]),
             change(e, "priority", &["fromPriority"], &["toPriority"]),
             change(e, "due", &["fromDueDate"], &["toDueDate"]),
@@ -92,8 +107,11 @@ mod tests {
         let k = fake.add_issue("x", None, 0.0);
         let uuid = fake.uuid_of(&k);
         for st in ["state-XA-todo", "state-XA-done"] {
-            fake.query(crate::queries::UPDATE_MUTATION, serde_json::json!({"id": uuid, "input": {"stateId": st}}))
-                .unwrap();
+            fake.query(
+                crate::queries::UPDATE_MUTATION,
+                serde_json::json!({"id": uuid, "input": {"stateId": st}}),
+            )
+            .unwrap();
         }
         let out = history_output(&fake, &k.parse().unwrap(), false).unwrap();
         let lines: Vec<&str> = out.lines().collect();
@@ -102,7 +120,11 @@ mod tests {
         // Newest first, so the first line's target is the current state.
         let view = crate::commands::view::view_output(
             &fake,
-            &crate::cli::ViewOpts { issue_id: k.clone(), comments: false, json: false },
+            &crate::cli::ViewOpts {
+                issue_id: k.clone(),
+                comments: false,
+                json: false,
+            },
         )
         .unwrap();
         assert!(view.contains("[Done]"), "{view}");
@@ -114,10 +136,17 @@ mod tests {
         let k = fake.add_issue("x", None, 0.0);
         let uuid = fake.uuid_of(&k);
         for i in 0..101 {
-            fake.query(crate::queries::UPDATE_MUTATION, serde_json::json!({"id": uuid, "input": {"title": format!("t{i}")}}))
-                .unwrap();
+            fake.query(
+                crate::queries::UPDATE_MUTATION,
+                serde_json::json!({"id": uuid, "input": {"title": format!("t{i}")}}),
+            )
+            .unwrap();
         }
         let out = history_output(&fake, &k.parse().unwrap(), false).unwrap();
-        assert!(out.ends_with("older entries not shown (Linear returned the most recent 100)"), "{}", out.lines().last().unwrap());
+        assert!(
+            out.ends_with("older entries not shown (Linear returned the most recent 100)"),
+            "{}",
+            out.lines().last().unwrap()
+        );
     }
 }

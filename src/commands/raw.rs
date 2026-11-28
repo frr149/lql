@@ -18,11 +18,21 @@ pub fn run(config: &Config, opts: &RawOpts) -> Result<(), String> {
 }
 
 /// Appends one `RawLogEntry` (no values, by type) to `<dir>/raw.jsonl`.
-pub(crate) fn append_log(dir: &std::path::Path, entry: &crate::domain::raw::RawLogEntry) -> std::io::Result<()> {
+pub(crate) fn append_log(
+    dir: &std::path::Path,
+    entry: &crate::domain::raw::RawLogEntry,
+) -> std::io::Result<()> {
     use std::io::Write;
     std::fs::create_dir_all(dir)?;
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("raw.jsonl"))?;
-    writeln!(f, "{}", serde_json::to_string(entry).map_err(std::io::Error::other)?)
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("raw.jsonl"))?;
+    writeln!(
+        f,
+        "{}",
+        serde_json::to_string(entry).map_err(std::io::Error::other)?
+    )
 }
 
 /// Runs the query; returns the JSON for stdout and the log entry.
@@ -30,7 +40,6 @@ pub(crate) fn raw_output(
     client: &dyn GraphQLClient,
     opts: &RawOpts,
 ) -> Result<(String, crate::domain::raw::RawLogEntry), String> {
-
     // Obtener query: inline > fichero
     let query = if let Some(ref q) = opts.query {
         q.clone()
@@ -67,7 +76,10 @@ pub(crate) fn raw_output(
     let parsed = crate::domain::raw::parse_query(&query);
     let entry = crate::domain::raw::RawLogEntry::new(&parsed, chrono::Utc::now());
     let data = client.query(&query, variables)?;
-    Ok((serde_json::to_string_pretty(&data).unwrap_or_default(), entry))
+    Ok((
+        serde_json::to_string_pretty(&data).unwrap_or_default(),
+        entry,
+    ))
 }
 
 #[cfg(test)]

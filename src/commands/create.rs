@@ -111,7 +111,10 @@ pub(crate) fn create_output(
             (node, crate::order::Placement::Placed(report))
         }
         None => {
-            let data = client.query(crate::queries::CREATE_MUTATION, serde_json::json!({"input": input}))?;
+            let data = client.query(
+                crate::queries::CREATE_MUTATION,
+                serde_json::json!({"input": input}),
+            )?;
             let node = data
                 .get("issueCreate")
                 .and_then(|c| c.get("issue"))
@@ -126,13 +129,18 @@ pub(crate) fn create_output(
 }
 
 /// Success output; with a project, always the confirmed position (M5).
-pub(crate) fn format_created_with(issue: &serde_json::Value, placement: &crate::order::Placement, json: bool) -> String {
+pub(crate) fn format_created_with(
+    issue: &serde_json::Value,
+    placement: &crate::order::Placement,
+    json: bool,
+) -> String {
     use crate::order::Placement;
     if json {
         let mut v: serde_json::Value =
             serde_json::from_str(&format::format_issue_json(issue)).unwrap_or_default();
         if let Placement::Placed(report) = placement
-            && let (Some(obj), serde_json::Value::Object(pos)) = (v.as_object_mut(), report.to_json())
+            && let (Some(obj), serde_json::Value::Object(pos)) =
+                (v.as_object_mut(), report.to_json())
         {
             obj.extend(pos);
         }
@@ -140,7 +148,9 @@ pub(crate) fn format_created_with(issue: &serde_json::Value, placement: &crate::
     } else {
         match placement {
             Placement::NoProject => format::format_created(issue),
-            Placement::Placed(report) => format!("{}\n  {}", format::format_created(issue), report.line()),
+            Placement::Placed(report) => {
+                format!("{}\n  {}", format::format_created(issue), report.line())
+            }
         }
     }
 }
@@ -332,7 +342,7 @@ fn parse_due_date(input: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake_linear::{Fault, FakeLinear};
+    use crate::fake_linear::{FakeLinear, Fault};
 
     #[test]
     fn test_parse_due_date_iso() {
@@ -548,7 +558,8 @@ mod tests {
 
     /// The 28-nov epic (17 issues, real sortOrders, anonymized).
     fn epic_like_28nov() -> (FakeLinear, String, Vec<String>) {
-        let f = crate::fixtures::Fixture::<crate::fixtures::Anonymized>::load("epic_order_28nov.json");
+        let f =
+            crate::fixtures::Fixture::<crate::fixtures::Anonymized>::load("epic_order_28nov.json");
         let fake = FakeLinear::new();
         let (_, p) = fake.add_epic("P");
         let keys = f.json()["response"]["issues"]["nodes"]
@@ -561,7 +572,12 @@ mod tests {
     }
 
     fn run_create(fake: &FakeLinear, args: &[&str]) -> Result<String, String> {
-        create_output(fake, &Config::default(), &create_opts(args), std::path::Path::new("/"))
+        create_output(
+            fake,
+            &Config::default(),
+            &create_opts(args),
+            std::path::Path::new("/"),
+        )
     }
 
     fn created_key(out: &str) -> String {
@@ -578,7 +594,12 @@ mod tests {
         let key = created_key(&out);
         assert_eq!(fake.order_of(&p).last(), Some(&key));
         let last_before = fake.order_of(&p)[16].clone();
-        assert!(out.contains(&format!("project \"P\": position 18/18 (last; after {last_before})")), "{out}");
+        assert!(
+            out.contains(&format!(
+                "project \"P\": position 18/18 (last; after {last_before})"
+            )),
+            "{out}"
+        );
         assert_eq!(keys.len(), 17);
     }
 
@@ -596,7 +617,10 @@ mod tests {
         let anchor = fake.order_of(&p)[9].clone();
         let out = run_create(&fake, &["X", "--project", "P", "--after", &anchor]).unwrap();
         assert_eq!(fake.order_of(&p)[10], created_key(&out));
-        assert!(out.contains(&format!("position 11/18 (after {anchor};")), "{out}");
+        assert!(
+            out.contains(&format!("position 11/18 (after {anchor};")),
+            "{out}"
+        );
     }
 
     #[test]
@@ -606,7 +630,10 @@ mod tests {
         let out = run_create(&fake, &["X", "--project", "P"]).unwrap();
         assert_eq!(fake.order_of(&p).last(), Some(&created_key(&out)));
         assert!(out.contains("position 18/18"), "{out}");
-        assert!(fake.calls().iter().filter(|c| *c == "issueUpdate").count() == 1, "one corrective move");
+        assert!(
+            fake.calls().iter().filter(|c| *c == "issueUpdate").count() == 1,
+            "one corrective move"
+        );
     }
 
     #[test]
@@ -619,7 +646,10 @@ mod tests {
         });
         let out = run_create(&fake, &["X", "--project", "P"]).unwrap();
         assert_eq!(fake.order_of(&p)[0], created_key(&out));
-        assert!(out.contains("position 1/18"), "the output is the re-read, not the plan: {out}");
+        assert!(
+            out.contains("position 1/18"),
+            "the output is the re-read, not the plan: {out}"
+        );
     }
 
     #[test]
@@ -628,7 +658,10 @@ mod tests {
         // The planning read works; the re-read after issueCreate fails.
         fake.adverse(|a| a.fail_root_after = Some(("projectOrder".into(), 1)));
         let err = run_create(&fake, &["X", "--project", "P"]).unwrap_err();
-        assert!(err.starts_with("created XA-18, but its position could not be confirmed"), "{err}");
+        assert!(
+            err.starts_with("created XA-18, but its position could not be confirmed"),
+            "{err}"
+        );
         assert!(err.contains("Do not create it again"), "{err}");
     }
 
@@ -645,8 +678,14 @@ mod tests {
         let (fake, _, _) = epic_like_28nov();
         let out = run_create(&fake, &["X", "--project", "P", "--json"]).unwrap();
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!((v["position"].as_u64(), v["position_of"].as_u64()), (Some(18), Some(18)));
-        assert!(v["after"].is_string() && v["before"].is_null() && v["sort_order"].is_number(), "{v}");
+        assert_eq!(
+            (v["position"].as_u64(), v["position_of"].as_u64()),
+            (Some(18), Some(18))
+        );
+        assert!(
+            v["after"].is_string() && v["before"].is_null() && v["sort_order"].is_number(),
+            "{v}"
+        );
     }
 
     #[test]
@@ -656,7 +695,10 @@ mod tests {
         // one with a very negative one would land at the top.
         let (fake, p, _) = epic_like_28nov();
         let stale = fake.add_issue("old", None, -9.9e9);
-        let opts = match Cli::try_parse_from(["lql", "update", &stale, "--project", "P"]).unwrap().command {
+        let opts = match Cli::try_parse_from(["lql", "update", &stale, "--project", "P"])
+            .unwrap()
+            .command
+        {
             Command::Update(u) => u,
             _ => unreachable!(),
         };
@@ -672,7 +714,10 @@ mod tests {
         let x = fake.add_issue("x", Some(&p), 0.0);
         let a = fake.add_issue("a", None, 5.0e9);
         let b = fake.add_issue("b", None, -5.0e9);
-        let opts = match Cli::try_parse_from(["lql", "epic", "add", &epic, &b, &a]).unwrap().command {
+        let opts = match Cli::try_parse_from(["lql", "epic", "add", &epic, &b, &a])
+            .unwrap()
+            .command
+        {
             Command::Epic(e) => match e.action {
                 crate::cli::EpicAction::Add(o) => o,
                 _ => unreachable!(),
@@ -681,7 +726,12 @@ mod tests {
         };
         let out = crate::commands::epic::add_output(&fake, &opts).unwrap();
         assert_eq!(fake.order_of(&p), [x, b.clone(), a.clone()]);
-        assert!(out.contains(&format!("{a}: project \"E\": position 3/3 (last; after {b})")), "{out}");
+        assert!(
+            out.contains(&format!(
+                "{a}: project \"E\": position 3/3 (last; after {b})"
+            )),
+            "{out}"
+        );
     }
 
     // Review finding (improve #1): `epic add` of an issue already in the epic
@@ -692,7 +742,10 @@ mod tests {
         let (epic, p) = fake.add_epic("E");
         let a = fake.add_issue("a", Some(&p), 0.0);
         let b = fake.add_issue("b", Some(&p), 1.0);
-        let opts = match Cli::try_parse_from(["lql", "epic", "add", &epic, &a]).unwrap().command {
+        let opts = match Cli::try_parse_from(["lql", "epic", "add", &epic, &a])
+            .unwrap()
+            .command
+        {
             Command::Epic(e) => match e.action {
                 crate::cli::EpicAction::Add(o) => o,
                 _ => unreachable!(),
@@ -701,7 +754,10 @@ mod tests {
         };
         let out = crate::commands::epic::add_output(&fake, &opts).unwrap();
         assert_eq!(fake.order_of(&p), [a.clone(), b]);
-        assert!(out.contains(&format!("Already assigned: {a}")) && out.contains("assigned 0 issues"), "{out}");
+        assert!(
+            out.contains(&format!("Already assigned: {a}")) && out.contains("assigned 0 issues"),
+            "{out}"
+        );
         assert_eq!(fake.mutation_count(), 0);
     }
 
@@ -728,6 +784,9 @@ mod tests {
     fn test_update_body_is_never_read_implicitly() {
         assert_eq!(explicit_body_from_args(None, None), Ok(None));
         let d = "x".to_string();
-        assert_eq!(explicit_body_from_args(Some(&d), None), Ok(Some("x".into())));
+        assert_eq!(
+            explicit_body_from_args(Some(&d), None),
+            Ok(Some("x".into()))
+        );
     }
 }

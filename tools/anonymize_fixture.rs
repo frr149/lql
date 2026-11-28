@@ -46,7 +46,10 @@ fn main() {
 fn target_path(out: &Path, input: &Path, json: &serde_json::Value) -> PathBuf {
     match json.get("case").and_then(serde_json::Value::as_u64) {
         Some(n) => {
-            let need = json["needs"][0].as_str().unwrap_or("unknown").replace('_', "-");
+            let need = json["needs"][0]
+                .as_str()
+                .unwrap_or("unknown")
+                .replace('_', "-");
             out.join("raw_cases").join(format!("{n:02}-{need}.json"))
         }
         None => out.join(format!(

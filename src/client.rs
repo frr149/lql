@@ -163,7 +163,10 @@ pub fn put_bytes(
     for (k, v) in headers {
         req = req.header(k.as_str(), v.as_str());
     }
-    let resp = req.body(body).send().map_err(|e| format!("Upload failed: {e}"))?;
+    let resp = req
+        .body(body)
+        .send()
+        .map_err(|e| format!("Upload failed: {e}"))?;
     Ok(resp.status().as_u16())
 }
 
@@ -758,7 +761,10 @@ mod tests {
         let prod = meta.find_team("PROD").unwrap();
         let state = meta.find_state(prod, "backlog");
         assert!(state.is_some());
-        assert_eq!(state.unwrap().state_type, crate::domain::status::StateType::Backlog);
+        assert_eq!(
+            state.unwrap().state_type,
+            crate::domain::status::StateType::Backlog
+        );
     }
 
     #[test]

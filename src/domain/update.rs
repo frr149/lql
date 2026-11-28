@@ -80,7 +80,10 @@ impl PlacementRequest {
 /// without a position cannot be built.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProjectChange {
-    Into { project: ProjectRef, placement: PlacementRequest },
+    Into {
+        project: ProjectRef,
+        placement: PlacementRequest,
+    },
 }
 
 /// One requested change, already resolved to Linear ids at the border.
@@ -172,7 +175,9 @@ impl Changed {
             Changed::Title(_) => "title".into(),
             Changed::Description => "description".into(),
             Changed::State(d) => format!("state {} → {}", d.before, d.after),
-            Changed::Priority(d) => format!("priority {:?} → {:?}", d.before, d.after).to_lowercase(),
+            Changed::Priority(d) => {
+                format!("priority {:?} → {:?}", d.before, d.after).to_lowercase()
+            }
             Changed::Project(d) => match &d.after {
                 Some(p) => format!("project → {p}"),
                 None => "project removed".into(),
@@ -216,40 +221,69 @@ fn labels(v: &Value) -> Vec<String> {
 /// Every tracked field that differs between `before` and `after`.
 pub fn diff(before: &Value, after: &Value) -> UpdateOutcome {
     let mut out = Vec::new();
-    let pair = |path: &[&str]| (s(before, path).unwrap_or_default(), s(after, path).unwrap_or_default());
+    let pair = |path: &[&str]| {
+        (
+            s(before, path).unwrap_or_default(),
+            s(after, path).unwrap_or_default(),
+        )
+    };
     let (bt, at) = pair(&["title"]);
     if bt != at {
-        out.push(Changed::Title(FieldDiff { before: bt, after: at }));
+        out.push(Changed::Title(FieldDiff {
+            before: bt,
+            after: at,
+        }));
     }
     if s(before, &["description"]) != s(after, &["description"]) {
         out.push(Changed::Description);
     }
     let (bs, as_) = pair(&["state", "name"]);
     if bs != as_ {
-        out.push(Changed::State(FieldDiff { before: bs, after: as_ }));
+        out.push(Changed::State(FieldDiff {
+            before: bs,
+            after: as_,
+        }));
     }
     let (bp, ap) = (
         Priority::from_linear(before["priority"].as_u64().unwrap_or(0)),
         Priority::from_linear(after["priority"].as_u64().unwrap_or(0)),
     );
     if bp != ap {
-        out.push(Changed::Priority(FieldDiff { before: bp, after: ap }));
+        out.push(Changed::Priority(FieldDiff {
+            before: bp,
+            after: ap,
+        }));
     }
-    let (bpr, apr) = (s(before, &["project", "name"]), s(after, &["project", "name"]));
+    let (bpr, apr) = (
+        s(before, &["project", "name"]),
+        s(after, &["project", "name"]),
+    );
     if bpr != apr {
-        out.push(Changed::Project(FieldDiff { before: bpr, after: apr }));
+        out.push(Changed::Project(FieldDiff {
+            before: bpr,
+            after: apr,
+        }));
     }
     let (bd, ad) = (s(before, &["dueDate"]), s(after, &["dueDate"]));
     if bd != ad {
-        out.push(Changed::Due(FieldDiff { before: bd, after: ad }));
+        out.push(Changed::Due(FieldDiff {
+            before: bd,
+            after: ad,
+        }));
     }
     let (bl, al) = (labels(before), labels(after));
     if bl != al {
-        out.push(Changed::Labels(FieldDiff { before: bl, after: al }));
+        out.push(Changed::Labels(FieldDiff {
+            before: bl,
+            after: al,
+        }));
     }
     let (bteam, ateam) = pair(&["team", "key"]);
     if bteam != ateam {
-        out.push(Changed::Team(FieldDiff { before: bteam, after: ateam }));
+        out.push(Changed::Team(FieldDiff {
+            before: bteam,
+            after: ateam,
+        }));
     }
     match NonEmpty::new(out) {
         Some(c) => UpdateOutcome::Changed(c),
@@ -287,7 +321,11 @@ mod tests {
 
     #[test]
     fn test_update_request_must_not_be_empty() {
-        assert!(UpdateRequest::new(vec![]).unwrap_err().contains("No changes specified"));
+        assert!(
+            UpdateRequest::new(vec![])
+                .unwrap_err()
+                .contains("No changes specified")
+        );
     }
 
     #[test]
@@ -295,14 +333,20 @@ mod tests {
         for s in ["none", "clear", "-", "NONE"] {
             assert_eq!(DueChange::parse(s), Ok(DueChange::Clear));
         }
-        assert_eq!(DueChange::parse("2027-01-15"), Ok(DueChange::Set("2027-01-15".into())));
+        assert_eq!(
+            DueChange::parse("2027-01-15"),
+            Ok(DueChange::Set("2027-01-15".into()))
+        );
         let r = UpdateRequest::new(vec![FieldChange::Due(DueChange::Clear)]).unwrap();
         assert_eq!(r.input(), json!({"dueDate": null}));
     }
 
     #[test]
     fn test_title_only_never_reports_state() {
-        let out = diff(&node("a", "Backlog", 0, None), &node("b", "Backlog", 0, None));
+        let out = diff(
+            &node("a", "Backlog", 0, None),
+            &node("b", "Backlog", 0, None),
+        );
         assert_eq!(out.line("XA-1"), "✓ XA-1 updated: title");
     }
 

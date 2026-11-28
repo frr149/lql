@@ -90,7 +90,12 @@ pub enum RelationArg {
     BlockedBy,
     #[value(alias = "relates", alias = "relates-to", alias = "relatesto")]
     Related,
-    #[value(alias = "duplicate", alias = "dup", alias = "duplicates", alias = "duplicateof")]
+    #[value(
+        alias = "duplicate",
+        alias = "dup",
+        alias = "duplicates",
+        alias = "duplicateof"
+    )]
     DuplicateOf,
 }
 
@@ -124,10 +129,26 @@ pub struct NewRelation {
 /// The only translation from argv to Linear's direction: `a <arg> b`.
 pub fn new_relation(arg: RelationArg, a: IssueRef, b: IssueRef) -> NewRelation {
     match arg {
-        RelationArg::Blocks => NewRelation { kind: RelationKind::Blocks, from: a, to: b },
-        RelationArg::BlockedBy => NewRelation { kind: RelationKind::Blocks, from: b, to: a },
-        RelationArg::Related => NewRelation { kind: RelationKind::Related, from: a, to: b },
-        RelationArg::DuplicateOf => NewRelation { kind: RelationKind::Duplicate, from: a, to: b },
+        RelationArg::Blocks => NewRelation {
+            kind: RelationKind::Blocks,
+            from: a,
+            to: b,
+        },
+        RelationArg::BlockedBy => NewRelation {
+            kind: RelationKind::Blocks,
+            from: b,
+            to: a,
+        },
+        RelationArg::Related => NewRelation {
+            kind: RelationKind::Related,
+            from: a,
+            to: b,
+        },
+        RelationArg::DuplicateOf => NewRelation {
+            kind: RelationKind::Duplicate,
+            from: a,
+            to: b,
+        },
     }
 }
 
@@ -155,7 +176,11 @@ pub fn edges_from_node(node: &Value) -> Result<Vec<Edge>, String> {
                 .as_str()
                 .ok_or("relation without identifier")?
                 .parse()?;
-            edges.push(Edge { kind, direction, other });
+            edges.push(Edge {
+                kind,
+                direction,
+                other,
+            });
         }
     }
     Ok(edges)
@@ -174,8 +199,14 @@ pub fn block_edges(this: &IssueKey, edges: &[Edge]) -> Vec<BlockEdge> {
         .iter()
         .filter(|e| e.kind == RelationKind::Blocks)
         .map(|e| match e.direction {
-            Direction::Outgoing => BlockEdge { blocker: this.clone(), blocked: e.other.clone() },
-            Direction::Incoming => BlockEdge { blocker: e.other.clone(), blocked: this.clone() },
+            Direction::Outgoing => BlockEdge {
+                blocker: this.clone(),
+                blocked: e.other.clone(),
+            },
+            Direction::Incoming => BlockEdge {
+                blocker: e.other.clone(),
+                blocked: this.clone(),
+            },
         })
         .collect()
 }
@@ -209,7 +240,10 @@ mod tests {
         s.parse().unwrap()
     }
     fn r(s: &str) -> IssueRef {
-        IssueRef { key: k(s), uuid: IssueUuid::from_linear(format!("u-{s}")) }
+        IssueRef {
+            key: k(s),
+            uuid: IssueUuid::from_linear(format!("u-{s}")),
+        }
     }
 
     #[test]
@@ -241,15 +275,19 @@ mod tests {
     #[test]
     fn test_new_relation_blocked_by_swaps_ends() {
         let n = new_relation(RelationArg::BlockedBy, r("XA-1"), r("XA-2"));
-        assert_eq!((n.kind, n.from.key.to_string(), n.to.key.to_string()),
-                   (RelationKind::Blocks, "XA-2".into(), "XA-1".into()));
+        assert_eq!(
+            (n.kind, n.from.key.to_string(), n.to.key.to_string()),
+            (RelationKind::Blocks, "XA-2".into(), "XA-1".into())
+        );
     }
 
     #[test]
     fn test_new_relation_duplicate_of_direction() {
         let n = new_relation(RelationArg::DuplicateOf, r("XA-1"), r("XA-2"));
-        assert_eq!((n.kind, n.from.key.to_string(), n.to.key.to_string()),
-                   (RelationKind::Duplicate, "XA-1".into(), "XA-2".into()));
+        assert_eq!(
+            (n.kind, n.from.key.to_string(), n.to.key.to_string()),
+            (RelationKind::Duplicate, "XA-1".into(), "XA-2".into())
+        );
     }
 
     #[test]
@@ -266,7 +304,11 @@ mod tests {
         ] {
             assert_eq!(RelationArg::parse(s), Ok(want), "{s}");
         }
-        assert!(RelationArg::parse("mentions").unwrap_err().contains("duplicate-of"));
+        assert!(
+            RelationArg::parse("mentions")
+                .unwrap_err()
+                .contains("duplicate-of")
+        );
     }
 
     proptest! {

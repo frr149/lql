@@ -136,7 +136,11 @@ impl State {
 
     fn tick(&mut self) -> String {
         self.clock += 1;
-        format!("2026-11-28T10:{:02}:{:02}.000Z", (self.clock / 60) % 60, self.clock % 60)
+        format!(
+            "2026-11-28T10:{:02}:{:02}.000Z",
+            (self.clock / 60) % 60,
+            self.clock % 60
+        )
     }
 
     pub fn issue(&self, key: &str) -> Option<&FakeIssue> {
@@ -233,8 +237,7 @@ impl FakeLinear {
     /// (for tests that rely on its label names).
     pub fn from_meta_fixture() -> Self {
         let path = crate::fixtures::fixtures_dir().join("meta.json");
-        let meta: Value =
-            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let meta: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let data = &meta["data"];
         let mut state = State::default();
         for t in data["teams"]["nodes"].as_array().unwrap() {
@@ -311,10 +314,7 @@ impl FakeLinear {
     }
 
     pub fn mutation_count(&self) -> usize {
-        self.calls()
-            .iter()
-            .filter(|r| is_mutation_root(r))
-            .count()
+        self.calls().iter().filter(|r| is_mutation_root(r)).count()
     }
 
     // --- seeding ----------------------------------------------------------
@@ -407,7 +407,9 @@ impl FakeLinear {
             .filter(|i| i.project.as_deref() == Some(project))
             .collect();
         v.sort_by(|a, b| a.sort_order.total_cmp(&b.sort_order));
-        v.iter().map(|i| format!("{}-{}", i.team, i.number)).collect()
+        v.iter()
+            .map(|i| format!("{}-{}", i.team, i.number))
+            .collect()
     }
 }
 
@@ -455,7 +457,10 @@ fn root_of(query: &str) -> Option<&'static str> {
         (q::INITIATIVE_DELETE_MUTATION, "initiativeDelete"),
         (q::PROJECT_DELETE_MUTATION, "projectDelete"),
         (q::PROJECT_CREATE_MUTATION, "projectCreate"),
-        (q::INITIATIVE_TO_PROJECT_CREATE_MUTATION, "initiativeToProjectCreate"),
+        (
+            q::INITIATIVE_TO_PROJECT_CREATE_MUTATION,
+            "initiativeToProjectCreate",
+        ),
         (q::LABEL_CREATE_MUTATION, "issueLabelCreate"),
         (q::LABEL_DELETE_MUTATION, "issueLabelDelete"),
         (q::VIEWER_QUERY, "viewer"),
@@ -469,7 +474,10 @@ fn root_of(query: &str) -> Option<&'static str> {
         (q::FILE_UPLOAD_MUTATION, "fileUpload"),
         (q::ATTACHMENT_CREATE_MUTATION, "attachmentCreate"),
     ];
-    table.iter().find(|(text, _)| *text == query).map(|(_, r)| *r)
+    table
+        .iter()
+        .find(|(text, _)| *text == query)
+        .map(|(_, r)| *r)
 }
 
 /// Observed rule (raw_cases 22..25): an `issues` connection under `projects`
@@ -559,7 +567,10 @@ pub fn selection_tree(query: &str) -> Selection {
         i += 1;
     }
     // Skip everything up to the first '{' (operation name, variables).
-    let start = toks.iter().position(|t| t == "{").map_or(toks.len(), |p| p + 1);
+    let start = toks
+        .iter()
+        .position(|t| t == "{")
+        .map_or(toks.len(), |p| p + 1);
     let mut pos = start;
     parse_selection(&toks, &mut pos)
 }
@@ -615,7 +626,12 @@ fn prune_to_selection(v: Value, sel: &Selection) -> Value {
                 .filter_map(|(k, v)| sel.0.get(&k).map(|child| (k, prune_child(v, child))))
                 .collect(),
         ),
-        Value::Array(items) => Value::Array(items.into_iter().map(|i| prune_to_selection(i, sel)).collect()),
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|i| prune_to_selection(i, sel))
+                .collect(),
+        ),
         other => other,
     }
 }
@@ -652,7 +668,13 @@ impl FakeLinear {
             let nodes: Vec<Value> = s
                 .relations
                 .iter()
-                .filter(|r| if dir_out { r.from == i.uuid } else { r.to == i.uuid })
+                .filter(|r| {
+                    if dir_out {
+                        r.from == i.uuid
+                    } else {
+                        r.to == i.uuid
+                    }
+                })
                 .map(|r| {
                     if dir_out {
                         json!({"id": r.id, "type": r.kind,
@@ -839,7 +861,9 @@ impl FakeLinear {
                 s.relations.retain(|r| r.id != id);
                 Ok(json!({"issueRelationDelete": {"success": true}}))
             }
-            "commentCreate" => Ok(json!({"commentCreate": {"success": true, "comment": {"id": "comment-1"}}})),
+            "commentCreate" => {
+                Ok(json!({"commentCreate": {"success": true, "comment": {"id": "comment-1"}}}))
+            }
             "commentDelete" => Ok(json!({"commentDelete": {"success": true}})),
             "initiativeByRef" | "initiatives" => Ok(self.initiatives(vars)),
             "initiativeCreate" => {
@@ -896,7 +920,9 @@ impl FakeLinear {
                 if let Some(i) = s.initiatives.iter_mut().find(|i| i.id == ini) {
                     i.projects.push(pid);
                 }
-                Ok(json!({"initiativeToProjectCreate": {"success": true, "initiativeToProject": {"id": "link-1"}}}))
+                Ok(
+                    json!({"initiativeToProjectCreate": {"success": true, "initiativeToProject": {"id": "link-1"}}}),
+                )
             }
             "initiativeUpdate" => {
                 let id = vars["id"].as_str().unwrap_or("").to_string();
@@ -953,19 +979,30 @@ impl FakeLinear {
                     name: name.clone(),
                     team: None,
                 });
-                Ok(json!({"issueLabelCreate": {"success": true, "issueLabel": {"id": id, "name": name, "color": input["color"]}}}))
+                Ok(
+                    json!({"issueLabelCreate": {"success": true, "issueLabel": {"id": id, "name": name, "color": input["color"]}}}),
+                )
             }
             "issueLabelDelete" => {
                 let id = vars["id"].as_str().unwrap_or("").to_string();
                 self.state.borrow_mut().labels.retain(|l| l.id != id);
                 Ok(json!({"issueLabelDelete": {"success": true}}))
             }
-            "viewer" => Ok(json!({"viewer": {"id": "user-1", "name": "Name 1", "email": "user-1@example.com"}})),
+            "viewer" => Ok(
+                json!({"viewer": {"id": "user-1", "name": "Name 1", "email": "user-1@example.com"}}),
+            ),
             "projectStatuses" => {
-                let nodes: Vec<Value> = ["backlog", "planned", "started", "paused", "completed", "canceled"]
-                    .iter()
-                    .map(|t| json!({"id": format!("project-status-{t}"), "name": t, "type": t}))
-                    .collect();
+                let nodes: Vec<Value> = [
+                    "backlog",
+                    "planned",
+                    "started",
+                    "paused",
+                    "completed",
+                    "canceled",
+                ]
+                .iter()
+                .map(|t| json!({"id": format!("project-status-{t}"), "name": t, "type": t}))
+                .collect();
                 Ok(json!({"projectStatuses": {"nodes": nodes}}))
             }
             "issueHistory" => {
@@ -1007,7 +1044,9 @@ impl FakeLinear {
                     input["title"].as_str().unwrap_or("").into(),
                     input["url"].as_str().unwrap_or("").into(),
                 ));
-                Ok(json!({"attachmentCreate": {"success": true, "attachment": {"id": id, "title": input["title"], "url": input["url"]}}}))
+                Ok(
+                    json!({"attachmentCreate": {"success": true, "attachment": {"id": id, "title": input["title"], "url": input["url"]}}}),
+                )
             }
             other => panic!("FakeLinear has no handler for root {other}"),
         }
@@ -1038,9 +1077,9 @@ impl FakeLinear {
         let s = self.state.borrow();
         let f = &vars["filter"];
         let wanted_slug = f["slugId"]["eq"].as_str().or_else(|| {
-            f["or"].as_array().and_then(|ors| {
-                ors.iter().find_map(|o| o["slugId"]["eq"].as_str())
-            })
+            f["or"]
+                .as_array()
+                .and_then(|ors| ors.iter().find_map(|o| o["slugId"]["eq"].as_str()))
         });
         let wanted_id = f["id"]["eq"].as_str().or_else(|| {
             f["or"]
@@ -1090,7 +1129,11 @@ impl FakeLinear {
             .filter(|i| i.team == team)
             .map(|i| i.sort_order)
             .fold(f64::INFINITY, f64::min);
-        let top = if min.is_finite() { min - 1000.0 } else { -1000.0 };
+        let top = if min.is_finite() {
+            min - 1000.0
+        } else {
+            -1000.0
+        };
         let preserve = input["preserveSortOrderOnCreate"].as_bool() == Some(true);
         let sort_order = match input["sortOrder"].as_f64() {
             Some(so) if preserve && !adverse.ignore_create_sort_order => so,
@@ -1116,7 +1159,11 @@ impl FakeLinear {
             due: input["dueDate"].as_str().map(Into::into),
             labels: input["labelIds"]
                 .as_array()
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(Into::into)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(Into::into))
+                        .collect()
+                })
                 .unwrap_or_default(),
             created_at: now.clone(),
             updated_at: now,
@@ -1140,12 +1187,18 @@ impl FakeLinear {
         if input["stateId"].is_string() {
             let st = input["stateId"].as_str().unwrap().to_string();
             let team = s.issues[idx].team.clone();
-            let kind = s.state_of(&team, &st).map(|x| (x.name.clone(), x.kind.clone()));
+            let kind = s
+                .state_of(&team, &st)
+                .map(|x| (x.name.clone(), x.kind.clone()));
             if let Some((name, _)) = &kind
                 && name == "Duplicate"
             {
                 let uuid = s.issues[idx].uuid.clone();
-                if !s.relations.iter().any(|r| r.kind == "duplicate" && r.from == uuid) {
+                if !s
+                    .relations
+                    .iter()
+                    .any(|r| r.kind == "duplicate" && r.from == uuid)
+                {
                     return Err("Linear API error: missing duplicate relation".into());
                 }
             }
@@ -1175,7 +1228,10 @@ impl FakeLinear {
             issue.sort_order = so + adverse.store_sort_order_offset.unwrap_or(0.0);
         }
         if let Some(ls) = input["labelIds"].as_array() {
-            issue.labels = ls.iter().filter_map(|x| x.as_str().map(Into::into)).collect();
+            issue.labels = ls
+                .iter()
+                .filter_map(|x| x.as_str().map(Into::into))
+                .collect();
         }
         if let Some(t) = input["teamId"].as_str()
             && let Some(team) = s.teams.iter().find(|x| x.id == t).map(|x| x.key.clone())
@@ -1185,9 +1241,12 @@ impl FakeLinear {
         s.issues[idx].updated_at = now.clone();
         let key = format!("{}-{}", s.issues[idx].team, s.issues[idx].number);
         let after = s.issues[idx].clone();
-        let name_of_state = |st: &State, i: &FakeIssue| st.state_of(&i.team, &i.state).map(|x| x.name.clone());
+        let name_of_state =
+            |st: &State, i: &FakeIssue| st.state_of(&i.team, &i.state).map(|x| x.name.clone());
         let name_of_project = |st: &State, p: &Option<String>| {
-            p.as_ref().and_then(|id| st.projects.iter().find(|x| &x.id == id)).map(|x| x.name.clone())
+            p.as_ref()
+                .and_then(|id| st.projects.iter().find(|x| &x.id == id))
+                .map(|x| x.name.clone())
         };
         let entry = json!({
             "createdAt": now,
@@ -1219,7 +1278,10 @@ mod tests {
         // Source: the creations of 27-nov in the fixture, each ~1000 below the
         // previous team minimum.
         let f = Fixture::<Anonymized>::load("epic_order_28nov.json");
-        let nodes = f.json()["response"]["issues"]["nodes"].as_array().unwrap().clone();
+        let nodes = f.json()["response"]["issues"]["nodes"]
+            .as_array()
+            .unwrap()
+            .clone();
         let fake = FakeLinear::new();
         let p = fake.add_project("Project A");
         for n in &nodes {
@@ -1230,13 +1292,19 @@ mod tests {
             .map(|n| n["sortOrder"].as_f64().unwrap())
             .fold(f64::INFINITY, f64::min);
         let data = fake
-            .query(q::CREATE_MUTATION, json!({"input": {"title": "new", "teamId": "team-xa", "projectId": p}}))
+            .query(
+                q::CREATE_MUTATION,
+                json!({"input": {"title": "new", "teamId": "team-xa", "projectId": p}}),
+            )
             .unwrap();
         let so = data["issueCreate"]["issue"]["sortOrder"].as_f64().unwrap();
         assert!(so < min, "new issue must go above everything");
         assert!((min - so - 1000.0).abs() < 1.0);
         // Gaps observed in the fixture between consecutive creations are ~1000.
-        let mut created: Vec<f64> = nodes[..8].iter().map(|n| n["sortOrder"].as_f64().unwrap()).collect();
+        let mut created: Vec<f64> = nodes[..8]
+            .iter()
+            .map(|n| n["sortOrder"].as_f64().unwrap())
+            .collect();
         created.sort_by(f64::total_cmp);
         for w in created.windows(2) {
             assert!((900.0..1100.0).contains(&(w[1] - w[0])), "{w:?}");
@@ -1259,8 +1327,11 @@ mod tests {
         let p = fake.add_project("P");
         let k = fake.add_issue("old", None, -75503.0);
         let uuid = fake.uuid_of(&k);
-        fake.query(q::UPDATE_MUTATION, json!({"id": uuid, "input": {"projectId": p}}))
-            .unwrap();
+        fake.query(
+            q::UPDATE_MUTATION,
+            json!({"id": uuid, "input": {"projectId": p}}),
+        )
+        .unwrap();
         assert_eq!(fake.sort_order_of(&k), -75503.0);
     }
 

@@ -65,9 +65,15 @@ impl CoveringCommand {
             Self::EpicView => "lql epic view <EPIC>",
             Self::EpicViewRelations => "lql epic view <EPIC> --relations",
             Self::ViewRelations => "lql view <ID>",
-            Self::EpicMove => "lql epic move <EPIC> <ID>... --first|--last|--after <ID>|--before <ID>",
-            Self::ViewJson => "lql view <ID> --json (id, url, title, description, comments, dueDate)",
-            Self::EpicUpdateStatus => "lql epic update <EPIC> --status <planned|active|completed|canceled>",
+            Self::EpicMove => {
+                "lql epic move <EPIC> <ID>... --first|--last|--after <ID>|--before <ID>"
+            }
+            Self::ViewJson => {
+                "lql view <ID> --json (id, url, title, description, comments, dueDate)"
+            }
+            Self::EpicUpdateStatus => {
+                "lql epic update <EPIC> --status <planned|active|completed|canceled>"
+            }
             Self::Attach => "lql attach <ID> <FILE>",
             Self::States => "lql states --team <TEAM>",
             Self::History => "lql history <ID>",
@@ -194,7 +200,9 @@ fn tokenize(q: &str) -> Vec<Tok> {
         if c.is_ascii_digit() || c == '-' {
             // Numbers: skipped.
             i += 1;
-            while i < cs.len() && (cs[i].is_ascii_alphanumeric() || cs[i] == '.' || cs[i] == '+' || cs[i] == '-') {
+            while i < cs.len()
+                && (cs[i].is_ascii_alphanumeric() || cs[i] == '.' || cs[i] == '+' || cs[i] == '-')
+            {
                 i += 1;
             }
             continue;
@@ -251,7 +259,12 @@ pub fn parse_query(q: &str) -> ParsedQuery {
         }
         i += 1;
     }
-    ParsedQuery { op, roots, fields, arg_keys }
+    ParsedQuery {
+        op,
+        roots,
+        fields,
+        arg_keys,
+    }
 }
 
 /// What a raw query was for. `Uncovered` is a named case, not an `Option`.
@@ -334,7 +347,12 @@ pub struct RawLogEntry {
 
 impl RawLogEntry {
     pub fn new(q: &ParsedQuery, ts: chrono::DateTime<chrono::Utc>) -> Self {
-        Self { ts, op: q.op, roots: q.roots.clone(), need: classify(q) }
+        Self {
+            ts,
+            op: q.op,
+            roots: q.roots.clone(),
+            need: classify(q),
+        }
     }
 }
 
@@ -385,13 +403,21 @@ mod tests {
         assert_eq!(p.op, OperationKind::Mutation);
         let roots: Vec<&str> = p.roots.iter().map(FieldName::as_str).collect();
         assert_eq!(roots, ["issueUpdate"]);
-        let all: Vec<&str> = p.fields.iter().chain(&p.arg_keys).map(FieldName::as_str).collect();
+        let all: Vec<&str> = p
+            .fields
+            .iter()
+            .chain(&p.arg_keys)
+            .map(FieldName::as_str)
+            .collect();
         for leaked in ["Secret", "title_value", "c61ca0d2", "duplicate", "null"] {
             assert!(!all.contains(&leaked), "{leaked} leaked: {all:?}");
         }
         assert!(p.arg_keys.iter().any(|k| k.as_str() == "dueDate"));
         let line = serde_json::to_string(&RawLogEntry::new(&p, chrono::Utc::now())).unwrap();
-        assert!(!line.contains("Secret") && !line.contains("c61ca0d2"), "{line}");
+        assert!(
+            !line.contains("Secret") && !line.contains("c61ca0d2"),
+            "{line}"
+        );
     }
 
     #[test]
@@ -402,7 +428,9 @@ mod tests {
             for q in f.json()["queries"].as_array().unwrap() {
                 let c = classify(&parse_query(q.as_str().unwrap()));
                 match c {
-                    Classified::Known(n) => assert!(needs.contains(&n), "{name}: {n:?} not in {needs:?}\n{q}"),
+                    Classified::Known(n) => {
+                        assert!(needs.contains(&n), "{name}: {n:?} not in {needs:?}\n{q}")
+                    }
                     Classified::Uncovered => panic!("{name}: uncovered\n{q}"),
                 }
             }

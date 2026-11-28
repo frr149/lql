@@ -1,6 +1,6 @@
-use clap::{Args, Parser, Subcommand};
 use crate::domain::ids::IssueKey;
 use crate::order::Target;
+use clap::{Args, Parser, Subcommand};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static MACHINE_MODE: AtomicBool = AtomicBool::new(false);
@@ -501,7 +501,12 @@ pub struct RequiredPositionArgs {
     pub before: Option<IssueKey>,
 }
 
-fn target_of(first: bool, last: bool, after: &Option<IssueKey>, before: &Option<IssueKey>) -> Option<Target> {
+fn target_of(
+    first: bool,
+    last: bool,
+    after: &Option<IssueKey>,
+    before: &Option<IssueKey>,
+) -> Option<Target> {
     match (first, last, after, before) {
         (true, _, _, _) => Some(Target::First),
         (_, true, _, _) => Some(Target::Last),

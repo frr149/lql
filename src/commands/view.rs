@@ -51,7 +51,11 @@ mod tests {
     use crate::fake_linear::FakeLinear;
 
     fn opts(id: &str) -> ViewOpts {
-        ViewOpts { issue_id: id.into(), comments: false, json: false }
+        ViewOpts {
+            issue_id: id.into(),
+            comments: false,
+            json: false,
+        }
     }
 
     // AX-14 (28-nov): `lql view` of an issue blocked by two others showed only
@@ -80,6 +84,9 @@ mod tests {
         let mut o = opts(&b);
         o.json = true;
         let v: serde_json::Value = serde_json::from_str(&view_output(&fake, &o).unwrap()).unwrap();
-        assert_eq!(v["inverseRelations"]["nodes"][0]["issue"]["identifier"], a.as_str());
+        assert_eq!(
+            v["inverseRelations"]["nodes"][0]["issue"]["identifier"],
+            a.as_str()
+        );
     }
 }

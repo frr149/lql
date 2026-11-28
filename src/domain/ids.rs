@@ -25,7 +25,10 @@ impl FromStr for TeamKey {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let up = s.trim().to_ascii_uppercase();
-        if !up.is_empty() && up.chars().all(|c| c.is_ascii_alphanumeric()) && up.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+        if !up.is_empty()
+            && up.chars().all(|c| c.is_ascii_alphanumeric())
+            && up.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        {
             Ok(Self(up))
         } else {
             Err(format!("Invalid team key \"{s}\""))
@@ -183,17 +186,25 @@ impl FromStr for EpicRef {
         let candidate = if let Some((_, rest)) = trimmed.split_once("/initiative/") {
             rest.split('/').next().unwrap_or(rest)
         } else if trimmed.contains("://") {
-            return Err(format!("\"{s}\" is not a Linear initiative URL (expected …/initiative/<slug>)"));
+            return Err(format!(
+                "\"{s}\" is not a Linear initiative URL (expected …/initiative/<slug>)"
+            ));
         } else {
             trimmed
         };
         if looks_like_uuid(candidate) {
             return Ok(EpicRef::Id(InitiativeId(candidate.to_string())));
         }
-        if !candidate.is_empty() && candidate.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        if !candidate.is_empty()
+            && candidate
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        {
             return Ok(EpicRef::Slug(SlugId(candidate.to_string())));
         }
-        Err(format!("Invalid epic reference \"{s}\". Use its slug, UUID or Linear URL (see lql epic list)"))
+        Err(format!(
+            "Invalid epic reference \"{s}\". Use its slug, UUID or Linear URL (see lql epic list)"
+        ))
     }
 }
 
@@ -235,7 +246,9 @@ mod tests {
 
     #[test]
     fn test_issue_key_rejects_malformed() {
-        for bad in ["", "PROD587", "PROD-abc", "PROD-0", "-5", "PROD-", "PR OD-1", "PROD-+1"] {
+        for bad in [
+            "", "PROD587", "PROD-abc", "PROD-0", "-5", "PROD-", "PR OD-1", "PROD-+1",
+        ] {
             assert!(bad.parse::<IssueKey>().is_err(), "{bad} should be rejected");
         }
     }
@@ -262,14 +275,31 @@ mod tests {
 
     #[test]
     fn test_epic_ref_parse() {
-        assert_eq!("pre-locale".parse::<EpicRef>().unwrap().to_string(), "pre-locale");
         assert_eq!(
-            "https://linear.app/example-org/initiative/pre-locale/some-title".parse::<EpicRef>().unwrap(),
+            "pre-locale".parse::<EpicRef>().unwrap().to_string(),
+            "pre-locale"
+        );
+        assert_eq!(
+            "https://linear.app/example-org/initiative/pre-locale/some-title"
+                .parse::<EpicRef>()
+                .unwrap(),
             EpicRef::Slug(SlugId("pre-locale".into()))
         );
-        assert!(matches!("bac8bf6d-b199-4a74-91a9-657adeac8ab4".parse::<EpicRef>(), Ok(EpicRef::Id(_))));
-        for bad in ["", "  ", "https://linear.app/example-org/project/x", "two words", "a/b"] {
-            assert!(bad.parse::<EpicRef>().is_err(), "{bad:?} should be rejected");
+        assert!(matches!(
+            "bac8bf6d-b199-4a74-91a9-657adeac8ab4".parse::<EpicRef>(),
+            Ok(EpicRef::Id(_))
+        ));
+        for bad in [
+            "",
+            "  ",
+            "https://linear.app/example-org/project/x",
+            "two words",
+            "a/b",
+        ] {
+            assert!(
+                bad.parse::<EpicRef>().is_err(),
+                "{bad:?} should be rejected"
+            );
         }
     }
 

@@ -335,12 +335,23 @@ fn test_default_test_run_opens_no_network() {
             }
         }
     }
-    assert!(offenders.is_empty(), "test code must use FakeLinear, never the network: {offenders:?}");
+    assert!(
+        offenders.is_empty(),
+        "test code must use FakeLinear, never the network: {offenders:?}"
+    );
 
     for live_file in ["tests/integration_tests.rs", "tests/contract_tests.rs"] {
-        let live = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(live_file)).unwrap();
-        let attr = |a: &str| live.lines().filter(|l| l.trim_start().starts_with(a)).count();
+        let live =
+            fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(live_file)).unwrap();
+        let attr = |a: &str| {
+            live.lines()
+                .filter(|l| l.trim_start().starts_with(a))
+                .count()
+        };
         let (tests, ignored) = (attr("#[test]"), attr("#[ignore"));
-        assert_eq!(tests, ignored, "every live test in {live_file} must be #[ignore]d");
+        assert_eq!(
+            tests, ignored,
+            "every live test in {live_file} must be #[ignore]d"
+        );
     }
 }

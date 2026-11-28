@@ -140,7 +140,10 @@ impl ProjectOrder {
             .iter()
             .filter_map(|p| {
                 let key = p.issue.key.to_string();
-                let mut n = nodes.iter().find(|n| n["identifier"].as_str() == Some(key.as_str()))?.clone();
+                let mut n = nodes
+                    .iter()
+                    .find(|n| n["identifier"].as_str() == Some(key.as_str()))?
+                    .clone();
                 n["position"] = serde_json::json!(p.rank.get());
                 n["sort_order"] = serde_json::json!(p.sort_order.get());
                 Some(n)
@@ -280,7 +283,10 @@ pub fn fetch_project_nodes(
 }
 
 /// Reads a project's order.
-pub fn read_order(client: &dyn GraphQLClient, project: &ProjectRef) -> Result<ProjectOrder, String> {
+pub fn read_order(
+    client: &dyn GraphQLClient,
+    project: &ProjectRef,
+) -> Result<ProjectOrder, String> {
     let nodes = fetch_project_nodes(client, project.id.as_str())?;
     ProjectOrder::from_nodes(project.clone(), &nodes)
 }
@@ -301,7 +307,10 @@ pub fn read_relations(
             serde_json::json!({"projectId": project_id, "first": 100, "after": after}),
         )?;
         let page = &data["issues"];
-        for node in page["nodes"].as_array().ok_or("Could not parse relations")? {
+        for node in page["nodes"]
+            .as_array()
+            .ok_or("Could not parse relations")?
+        {
             let key: IssueKey = node["identifier"]
                 .as_str()
                 .ok_or("relation node without identifier")?
@@ -458,9 +467,18 @@ pub struct Mutation {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlanError {
-    NotInProject { missing: NonEmpty<IssueKey>, project: String },
-    AnchorNotInProject { anchor: IssueKey, project: String },
-    NoRoom { after: IssueKey, before: IssueKey },
+    NotInProject {
+        missing: NonEmpty<IssueKey>,
+        project: String,
+    },
+    AnchorNotInProject {
+        anchor: IssueKey,
+        project: String,
+    },
+    NoRoom {
+        after: IssueKey,
+        before: IssueKey,
+    },
 }
 
 impl fmt::Display for PlanError {
@@ -493,19 +511,38 @@ const STEP: f64 = 1000.0;
 /// Pure planner: where each issue of the block goes.
 pub fn plan(order: &ProjectOrder, req: &MoveRequest) -> Result<MovePlan, PlanError> {
     let block = req.block().keys();
-    let missing: Vec<IssueKey> = block.iter().filter(|k| order.get(k).is_none()).cloned().collect();
+    let missing: Vec<IssueKey> = block
+        .iter()
+        .filter(|k| order.get(k).is_none())
+        .cloned()
+        .collect();
     if let Some(missing) = NonEmpty::new(missing) {
-        return Err(PlanError::NotInProject { missing, project: order.project().name.clone() });
+        return Err(PlanError::NotInProject {
+            missing,
+            project: order.project().name.clone(),
+        });
     }
-    let siblings: Vec<&Placed> = order.issues().iter().filter(|p| !block.contains(&p.issue.key)).collect();
+    let siblings: Vec<&Placed> = order
+        .issues()
+        .iter()
+        .filter(|p| !block.contains(&p.issue.key))
+        .collect();
     let insert_at = match req.target() {
         Target::First => 0,
         Target::Last => siblings.len(),
         Target::After(a) | Target::Before(a) => {
-            let i = siblings.iter().position(|p| &p.issue.key == a).ok_or_else(|| {
-                PlanError::AnchorNotInProject { anchor: a.clone(), project: order.project().name.clone() }
-            })?;
-            if matches!(req.target(), Target::After(_)) { i + 1 } else { i }
+            let i = siblings
+                .iter()
+                .position(|p| &p.issue.key == a)
+                .ok_or_else(|| PlanError::AnchorNotInProject {
+                    anchor: a.clone(),
+                    project: order.project().name.clone(),
+                })?;
+            if matches!(req.target(), Target::After(_)) {
+                i + 1
+            } else {
+                i
+            }
         }
     };
 
@@ -530,7 +567,9 @@ pub fn plan(order: &ProjectOrder, req: &MoveRequest) -> Result<MovePlan, PlanErr
             new_sort_order: SortOrder::new(v).expect("finite arithmetic on finite values"),
         })
         .collect();
-    Ok(MovePlan::Moves(NonEmpty::new(muts).expect("block is non-empty")))
+    Ok(MovePlan::Moves(
+        NonEmpty::new(muts).expect("block is non-empty"),
+    ))
 }
 
 /// `k` increasing values strictly between `lo` and `hi` (STEP apart at the
@@ -538,8 +577,12 @@ pub fn plan(order: &ProjectOrder, req: &MoveRequest) -> Result<MovePlan, PlanErr
 fn gap_values(lo: Option<&Placed>, hi: Option<&Placed>, k: usize) -> Result<Vec<f64>, PlanError> {
     Ok(match (lo, hi) {
         (None, None) => (0..k).map(|i| STEP * i as f64).collect(),
-        (None, Some(h)) => (0..k).map(|i| h.sort_order.get() - STEP * (k - i) as f64).collect(),
-        (Some(l), None) => (0..k).map(|i| l.sort_order.get() + STEP * (i + 1) as f64).collect(),
+        (None, Some(h)) => (0..k)
+            .map(|i| h.sort_order.get() - STEP * (k - i) as f64)
+            .collect(),
+        (Some(l), None) => (0..k)
+            .map(|i| l.sort_order.get() + STEP * (i + 1) as f64)
+            .collect(),
         (Some(l), Some(h)) => {
             let (lv, hv) = (l.sort_order.get(), h.sort_order.get());
             let step = (hv - lv) / (k + 1) as f64;
@@ -547,7 +590,10 @@ fn gap_values(lo: Option<&Placed>, hi: Option<&Placed>, k: usize) -> Result<Vec<
             let strictly_inside =
                 vs.iter().all(|v| *v > lv && *v < hv) && vs.windows(2).all(|w| w[0] < w[1]);
             if !strictly_inside {
-                return Err(PlanError::NoRoom { after: l.issue.key.clone(), before: h.issue.key.clone() });
+                return Err(PlanError::NoRoom {
+                    after: l.issue.key.clone(),
+                    before: h.issue.key.clone(),
+                });
             }
             vs
         }
@@ -561,10 +607,18 @@ pub fn plan_new(order: &ProjectOrder, target: &Target) -> Result<SortOrder, Plan
         Target::First => 0,
         Target::Last => issues.len(),
         Target::After(a) | Target::Before(a) => {
-            let i = issues.iter().position(|p| &p.issue.key == a).ok_or_else(|| {
-                PlanError::AnchorNotInProject { anchor: a.clone(), project: order.project().name.clone() }
-            })?;
-            if matches!(target, Target::After(_)) { i + 1 } else { i }
+            let i = issues
+                .iter()
+                .position(|p| &p.issue.key == a)
+                .ok_or_else(|| PlanError::AnchorNotInProject {
+                    anchor: a.clone(),
+                    project: order.project().name.clone(),
+                })?;
+            if matches!(target, Target::After(_)) {
+                i + 1
+            } else {
+                i
+            }
         }
     };
     let lo = at.checked_sub(1).map(|i| &issues[i]);
@@ -593,7 +647,11 @@ pub struct VanishedAfterWrite(pub IssueKey);
 
 impl fmt::Display for VanishedAfterWrite {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} is not in the project after the write (re-read)", self.0)
+        write!(
+            f,
+            "{} is not in the project after the write (re-read)",
+            self.0
+        )
     }
 }
 
@@ -705,23 +763,38 @@ pub fn execute(
                     )
                     .map_err(|e| partial(format!("moving {}: {e}", m.issue.key)))?;
                 if data["issueUpdate"]["success"].as_bool() != Some(true) {
-                    return Err(partial(format!("Linear rejected the new position of {}", m.issue.key)));
+                    return Err(partial(format!(
+                        "Linear rejected the new position of {}",
+                        m.issue.key
+                    )));
                 }
             }
         }
     }
-    Ok(WriteReceipt { project: project.clone(), _private: () })
+    Ok(WriteReceipt {
+        project: project.clone(),
+        _private: (),
+    })
 }
 
 /// Receipt for a write done elsewhere in this module (e.g. `issueCreate`).
 fn receipt_for(project: &ProjectRef) -> WriteReceipt {
-    WriteReceipt { project: project.clone(), _private: () }
+    WriteReceipt {
+        project: project.clone(),
+        _private: (),
+    }
 }
 
 /// The confirmed position of `key` right now (after a write elsewhere, e.g.
 /// an `issueUpdate` that did not need to move it).
-pub fn confirm(client: &dyn GraphQLClient, project: &ProjectRef, key: &IssueKey) -> Result<PositionReport, String> {
-    reread(client, receipt_for(project))?.report(key).map_err(|e| e.to_string())
+pub fn confirm(
+    client: &dyn GraphQLClient,
+    project: &ProjectRef,
+    key: &IssueKey,
+) -> Result<PositionReport, String> {
+    reread(client, receipt_for(project))?
+        .report(key)
+        .map_err(|e| e.to_string())
 }
 
 pub fn reread(client: &dyn GraphQLClient, receipt: WriteReceipt) -> Result<ReadBack, String> {
@@ -754,14 +827,20 @@ pub fn create_at(
     let so = plan_new(&order, target).map_err(|e| e.to_string())?;
     input["sortOrder"] = serde_json::json!(so.get());
     input["preserveSortOrderOnCreate"] = serde_json::json!(true);
-    let data = client.query(crate::queries::CREATE_MUTATION, serde_json::json!({"input": input}))?;
+    let data = client.query(
+        crate::queries::CREATE_MUTATION,
+        serde_json::json!({"input": input}),
+    )?;
     let node = data
         .get("issueCreate")
         .and_then(|c| c.get("issue"))
         .filter(|n| !n.is_null())
         .cloned()
         .ok_or("Could not parse created issue from response")?;
-    let key: IssueKey = node["identifier"].as_str().ok_or("created issue without identifier")?.parse()?;
+    let key: IssueKey = node["identifier"]
+        .as_str()
+        .ok_or("created issue without identifier")?
+        .parse()?;
     // The issue exists from here on: any later error must say so, or an
     // agent retries and creates a duplicate.
     let report = reread(client, receipt_for(project))
@@ -780,7 +859,9 @@ pub fn place_existing(
     let block = MoveBlock::new(keys.to_vec())?;
     let req = MoveRequest::new(block, target.clone()).map_err(|e| e.to_string())?;
     let (_, back) = move_in_project(client, project, &req)?;
-    keys.iter().map(|k| back.report(k).map_err(|e| e.to_string())).collect()
+    keys.iter()
+        .map(|k| back.report(k).map_err(|e| e.to_string()))
+        .collect()
 }
 
 /// If `key` is not where `target` says (Linear ignored the requested
@@ -798,7 +879,9 @@ fn ensure_at(
         MovePlan::AlreadyInPlace => back.report(key).map_err(|e| e.to_string()),
         fix @ MovePlan::Moves(_) => {
             let receipt = execute(client, project, &fix)?;
-            reread(client, receipt)?.report(key).map_err(|e| e.to_string())
+            reread(client, receipt)?
+                .report(key)
+                .map_err(|e| e.to_string())
         }
     }
 }
@@ -837,7 +920,10 @@ pub struct OrderViolation {
 
 impl OrderViolation {
     fn from_edge(e: InProjectEdge) -> Option<Self> {
-        (e.blocked.rank < e.blocker.rank).then_some(Self { blocker: e.blocker, blocked: e.blocked })
+        (e.blocked.rank < e.blocker.rank).then_some(Self {
+            blocker: e.blocker,
+            blocked: e.blocked,
+        })
     }
     pub fn blocker(&self) -> &Placed {
         &self.blocker
@@ -866,7 +952,10 @@ pub enum OrderCheck {
     Violated(NonEmpty<OrderViolation>),
 }
 
-pub fn check_order(order: &ProjectOrder, edges: &[crate::domain::relations::BlockEdge]) -> OrderCheck {
+pub fn check_order(
+    order: &ProjectOrder,
+    edges: &[crate::domain::relations::BlockEdge],
+) -> OrderCheck {
     let mut uniq: Vec<&crate::domain::relations::BlockEdge> = Vec::new();
     for e in edges {
         if !uniq.contains(&e) {
@@ -875,18 +964,26 @@ pub fn check_order(order: &ProjectOrder, edges: &[crate::domain::relations::Bloc
     }
     let located: Vec<InProjectEdge> = uniq.iter().filter_map(|e| order.locate(e)).collect();
     let checked = located.len();
-    let mut violations: Vec<OrderViolation> = located.into_iter().filter_map(OrderViolation::from_edge).collect();
+    let mut violations: Vec<OrderViolation> = located
+        .into_iter()
+        .filter_map(OrderViolation::from_edge)
+        .collect();
     violations.sort_by_key(|v| (v.blocked.rank, v.blocker.rank));
     match NonEmpty::new(violations) {
         Some(v) => OrderCheck::Violated(v),
-        None => OrderCheck::Consistent { edges_checked: checked },
+        None => OrderCheck::Consistent {
+            edges_checked: checked,
+        },
     }
 }
 
 /// The sequence of moves that makes the order consistent, simulated in memory
 /// (each fix can expose another, so it iterates to a fixpoint). `None` if the
 /// blocking relations have a cycle (no order can satisfy them).
-pub fn repair(order: &ProjectOrder, edges: &[crate::domain::relations::BlockEdge]) -> Option<Vec<MoveRequest>> {
+pub fn repair(
+    order: &ProjectOrder,
+    edges: &[crate::domain::relations::BlockEdge],
+) -> Option<Vec<MoveRequest>> {
     let mut current = order.clone();
     let mut moves = Vec::new();
     let limit = order.len() * order.len() + 1;
@@ -896,7 +993,11 @@ pub fn repair(order: &ProjectOrder, edges: &[crate::domain::relations::BlockEdge
             OrderCheck::Violated(vs) => {
                 // Fix the lowest blocker first: its blocked issue lands below
                 // every other blocker it might have.
-                let v = vs.iter().max_by_key(|v| v.blocker.rank).expect("non-empty").clone();
+                let v = vs
+                    .iter()
+                    .max_by_key(|v| v.blocker.rank)
+                    .expect("non-empty")
+                    .clone();
                 let req = v.fix();
                 let p = plan(&current, &req).ok()?;
                 current = current.with_applied(&p);
@@ -949,18 +1050,33 @@ mod tests {
 
     #[test]
     fn test_project_order_rejects_duplicates_and_nan() {
-        assert!(ProjectOrder::from_nodes(project(), &[node("XA-1", 1.0), node("XA-1", 2.0)]).is_err());
+        assert!(
+            ProjectOrder::from_nodes(project(), &[node("XA-1", 1.0), node("XA-1", 2.0)]).is_err()
+        );
         assert!(SortOrder::new(f64::NAN).is_none());
-        assert!(ProjectOrder::from_nodes(project(), &[json!({"id": "u", "identifier": "XA-1"})]).is_err());
+        assert!(
+            ProjectOrder::from_nodes(project(), &[json!({"id": "u", "identifier": "XA-1"})])
+                .is_err()
+        );
     }
 
     #[test]
     fn test_neighbors_alone_first_last() {
         let o = ProjectOrder::from_nodes(project(), &[node("XA-1", 1.0)]).unwrap();
-        assert_eq!(o.neighbors(&"XA-1".parse().unwrap()), Some(Neighbors::Alone));
-        let o = ProjectOrder::from_nodes(project(), &[node("XA-1", 1.0), node("XA-2", 2.0)]).unwrap();
-        assert!(matches!(o.neighbors(&"XA-1".parse().unwrap()), Some(Neighbors::First { .. })));
-        assert!(matches!(o.neighbors(&"XA-2".parse().unwrap()), Some(Neighbors::Last { .. })));
+        assert_eq!(
+            o.neighbors(&"XA-1".parse().unwrap()),
+            Some(Neighbors::Alone)
+        );
+        let o =
+            ProjectOrder::from_nodes(project(), &[node("XA-1", 1.0), node("XA-2", 2.0)]).unwrap();
+        assert!(matches!(
+            o.neighbors(&"XA-1".parse().unwrap()),
+            Some(Neighbors::First { .. })
+        ));
+        assert!(matches!(
+            o.neighbors(&"XA-2".parse().unwrap()),
+            Some(Neighbors::Last { .. })
+        ));
         assert_eq!(o.neighbors(&"XA-9".parse().unwrap()), None);
     }
 
@@ -971,12 +1087,20 @@ mod tests {
     }
 
     fn order_of(vals: &[f64]) -> ProjectOrder {
-        let nodes: Vec<Value> = vals.iter().enumerate().map(|(i, v)| node(&format!("XA-{}", i + 1), *v)).collect();
+        let nodes: Vec<Value> = vals
+            .iter()
+            .enumerate()
+            .map(|(i, v)| node(&format!("XA-{}", i + 1), *v))
+            .collect();
         ProjectOrder::from_nodes(project(), &nodes).unwrap()
     }
 
     fn req(keys: &[&str], target: Target) -> MoveRequest {
-        MoveRequest::new(MoveBlock::new(keys.iter().map(|s| k(s)).collect()).unwrap(), target).unwrap()
+        MoveRequest::new(
+            MoveBlock::new(keys.iter().map(|s| k(s)).collect()).unwrap(),
+            target,
+        )
+        .unwrap()
     }
 
     fn apply(o: &ProjectOrder, r: &MoveRequest) -> ProjectOrder {
@@ -997,10 +1121,22 @@ mod tests {
     #[test]
     fn test_plan_first_last_and_already_in_place() {
         let o = order_of(&[1.0, 2.0, 3.0]);
-        assert_eq!(keys(&apply(&o, &req(&["XA-3"], Target::First))), ["XA-3", "XA-1", "XA-2"]);
-        assert_eq!(keys(&apply(&o, &req(&["XA-1"], Target::Last))), ["XA-2", "XA-3", "XA-1"]);
-        assert_eq!(plan(&o, &req(&["XA-3"], Target::Last)), Ok(MovePlan::AlreadyInPlace));
-        assert_eq!(plan(&o, &req(&["XA-2"], Target::After(k("XA-1")))), Ok(MovePlan::AlreadyInPlace));
+        assert_eq!(
+            keys(&apply(&o, &req(&["XA-3"], Target::First))),
+            ["XA-3", "XA-1", "XA-2"]
+        );
+        assert_eq!(
+            keys(&apply(&o, &req(&["XA-1"], Target::Last))),
+            ["XA-2", "XA-3", "XA-1"]
+        );
+        assert_eq!(
+            plan(&o, &req(&["XA-3"], Target::Last)),
+            Ok(MovePlan::AlreadyInPlace)
+        );
+        assert_eq!(
+            plan(&o, &req(&["XA-2"], Target::After(k("XA-1")))),
+            Ok(MovePlan::AlreadyInPlace)
+        );
     }
 
     #[test]
@@ -1010,13 +1146,19 @@ mod tests {
             plan(&o, &req(&["XA-1"], Target::After(k("XA-9")))),
             Err(PlanError::AnchorNotInProject { .. })
         ));
-        assert!(matches!(plan(&o, &req(&["XA-7"], Target::First)), Err(PlanError::NotInProject { .. })));
+        assert!(matches!(
+            plan(&o, &req(&["XA-7"], Target::First)),
+            Err(PlanError::NotInProject { .. })
+        ));
     }
 
     #[test]
     fn test_move_request_rejects_anchor_in_block() {
         let block = MoveBlock::new(vec![k("XA-1"), k("XA-2")]).unwrap();
-        assert_eq!(MoveRequest::new(block, Target::After(k("XA-2"))), Err(AnchorIsMoving(k("XA-2"))));
+        assert_eq!(
+            MoveRequest::new(block, Target::After(k("XA-2"))),
+            Err(AnchorIsMoving(k("XA-2")))
+        );
     }
 
     #[test]
@@ -1036,10 +1178,18 @@ mod tests {
     fn test_fixture_26nov_reorder_in_one_command() {
         // AX-15: on 26-nov six issues were placed with six raw mutations. One
         // `epic move … --first` with the decided order does the same.
-        let o = order_of(&[-150488.0, -149525.0, -148593.0, -147654.0, -146700.0, -160000.0]);
+        let o = order_of(&[
+            -150488.0, -149525.0, -148593.0, -147654.0, -146700.0, -160000.0,
+        ]);
         // XA-6 first, then 5, 4, 3, 2, 1 (the decided order).
-        let r = req(&["XA-6", "XA-5", "XA-4", "XA-3", "XA-2", "XA-1"], Target::First);
-        assert_eq!(keys(&apply(&o, &r)), ["XA-6", "XA-5", "XA-4", "XA-3", "XA-2", "XA-1"]);
+        let r = req(
+            &["XA-6", "XA-5", "XA-4", "XA-3", "XA-2", "XA-1"],
+            Target::First,
+        );
+        assert_eq!(
+            keys(&apply(&o, &r)),
+            ["XA-6", "XA-5", "XA-4", "XA-3", "XA-2", "XA-1"]
+        );
     }
 
     use proptest::prelude::*;
@@ -1065,7 +1215,12 @@ mod tests {
     }
 
     /// (order, request) with an anchor that is not moving.
-    fn build(vals: &[f64], block: &[usize], kind: u8, anchor: usize) -> Option<(ProjectOrder, MoveRequest)> {
+    fn build(
+        vals: &[f64],
+        block: &[usize],
+        kind: u8,
+        anchor: usize,
+    ) -> Option<(ProjectOrder, MoveRequest)> {
         let o = order_of(vals);
         let names: Vec<String> = block.iter().map(|i| format!("XA-{}", i + 1)).collect();
         let anchor = format!("XA-{}", anchor + 1);
@@ -1162,20 +1317,34 @@ mod tests {
     use crate::domain::relations::BlockEdge;
 
     fn edge(blocker: &str, blocked: &str) -> BlockEdge {
-        BlockEdge { blocker: k(blocker), blocked: k(blocked) }
+        BlockEdge {
+            blocker: k(blocker),
+            blocked: k(blocked),
+        }
     }
 
     #[test]
     fn test_check_order_detects_blocked_above_blocker() {
         let o = order_of(&[1.0, 2.0, 3.0]);
         let check = check_order(&o, &[edge("XA-3", "XA-1"), edge("XA-1", "XA-2")]);
-        let OrderCheck::Violated(vs) = check else { panic!("expected a violation") };
+        let OrderCheck::Violated(vs) = check else {
+            panic!("expected a violation")
+        };
         assert_eq!(vs.len().get(), 1);
         let v = vs.first();
-        assert_eq!((v.blocked().issue.key.to_string(), v.blocker().issue.key.to_string()), ("XA-1".into(), "XA-3".into()));
+        assert_eq!(
+            (
+                v.blocked().issue.key.to_string(),
+                v.blocker().issue.key.to_string()
+            ),
+            ("XA-1".into(), "XA-3".into())
+        );
         assert_eq!(v.line(), "XA-1 (#1) is above XA-3 (#3), which blocks it");
         assert_eq!(v.fix().command("E"), "lql epic move E XA-1 --after XA-3");
-        assert_eq!(check_order(&o, &[edge("XA-1", "XA-2")]), OrderCheck::Consistent { edges_checked: 1 });
+        assert_eq!(
+            check_order(&o, &[edge("XA-1", "XA-2")]),
+            OrderCheck::Consistent { edges_checked: 1 }
+        );
     }
 
     #[test]
@@ -1184,7 +1353,10 @@ mod tests {
         assert!(o.locate(&edge("XA-9", "XA-1")).is_none());
         assert!(o.locate(&edge("XA-1", "XA-1")).is_none());
         assert!(o.locate(&edge("XA-2", "XA-1")).is_some());
-        assert_eq!(check_order(&o, &[edge("XA-9", "XA-1")]), OrderCheck::Consistent { edges_checked: 0 });
+        assert_eq!(
+            check_order(&o, &[edge("XA-9", "XA-1")]),
+            OrderCheck::Consistent { edges_checked: 0 }
+        );
     }
 
     /// Random DAG on n nodes (edges only from lower to higher label) and a

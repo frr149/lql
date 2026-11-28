@@ -162,8 +162,10 @@ fn run_update(config: &Config, opts: &ProjectUpdateOpts) -> Result<(), String> {
         opts.description_file.as_ref(),
     )?;
 
-    let body =
-        crate::commands::create::explicit_body_from_args(opts.description.as_ref(), opts.description_file.as_ref())?;
+    let body = crate::commands::create::explicit_body_from_args(
+        opts.description.as_ref(),
+        opts.description_file.as_ref(),
+    )?;
 
     let mut input = serde_json::Map::new();
     let mut fields: Vec<String> = Vec::new();
@@ -304,7 +306,6 @@ pub(crate) fn find_project_by_ref(
         .cloned()
         .ok_or_else(|| format!("Project \"{project_ref}\" not found."))
 }
-
 
 #[cfg(test)]
 mod tests {

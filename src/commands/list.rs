@@ -1,7 +1,7 @@
-use crate::domain::sort::SortKey;
 use crate::cli::{self, ListOpts};
 use crate::client::{Client, GraphQLClient, LinearMeta};
 use crate::config::Config;
+use crate::domain::sort::SortKey;
 use crate::format;
 
 pub fn run(config: &Config, opts: &ListOpts) -> Result<(), String> {
@@ -216,19 +216,36 @@ mod tests {
         let open = fake.add_issue("open", None, 2.0);
         {
             let mut s = fake.state.borrow_mut();
-            for (i, at) in [(0, "2026-09-29T19:27:01.000Z"), (1, "2026-11-27T10:00:00.000Z")] {
+            for (i, at) in [
+                (0, "2026-09-29T19:27:01.000Z"),
+                (1, "2026-11-27T10:00:00.000Z"),
+            ] {
                 s.issues[i].state = "state-XA-canceled".into();
                 s.issues[i].canceled_at = Some(at.into());
             }
         }
         let mut filter = serde_json::json!({"state": {"type": {"in": ["backlog"]}}});
         apply_canceled_since(&mut filter, "2026-11-01", false).unwrap();
-        let data = fake.query(crate::queries::ISSUES_QUERY, serde_json::json!({"filter": filter, "first": 50})).unwrap();
-        let keys: Vec<&str> = data["issues"]["nodes"].as_array().unwrap().iter().map(|n| n["identifier"].as_str().unwrap()).collect();
+        let data = fake
+            .query(
+                crate::queries::ISSUES_QUERY,
+                serde_json::json!({"filter": filter, "first": 50}),
+            )
+            .unwrap();
+        let keys: Vec<&str> = data["issues"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["identifier"].as_str().unwrap())
+            .collect();
         assert_eq!(keys, [new.as_str()]);
         let _ = (old, open);
         assert!(apply_canceled_since(&mut filter, "yesterday", false).is_err());
-        assert!(apply_canceled_since(&mut filter, "2026-11-01", true).unwrap_err().contains("drop --state"));
+        assert!(
+            apply_canceled_since(&mut filter, "2026-11-01", true)
+                .unwrap_err()
+                .contains("drop --state")
+        );
     }
 
     #[test]

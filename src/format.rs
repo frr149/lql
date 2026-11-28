@@ -149,7 +149,6 @@ pub fn format_created(issue: &Value) -> String {
     format!("✓ {id} created [{state_name}]{label_str} \u{2014} {title}\n  {url}")
 }
 
-
 /// Formato view: detalle completo
 /// `edges` are the issue's relations, already parsed (and validated) by the caller.
 pub fn format_view(issue: &Value, edges: &[crate::domain::relations::Edge]) -> String {
@@ -601,7 +600,10 @@ pub fn format_epic_view(epic: &Value, show_body: bool) -> String {
             }
             lines.push("  ─────".to_string());
         } else {
-            lines.push(format!("  body: {} lines (use --body)", body.lines().count()));
+            lines.push(format!(
+                "  body: {} lines (use --body)",
+                body.lines().count()
+            ));
         }
     }
 
@@ -670,7 +672,15 @@ pub fn format_ranked_issues_toon(issues: &[Value]) -> String {
         .enumerate()
         .map(|(i, issue)| {
             let mut row = serde_json::Map::new();
-            row.insert("#".into(), serde_json::json!(issue.get("position").and_then(Value::as_u64).unwrap_or(i as u64 + 1)));
+            row.insert(
+                "#".into(),
+                serde_json::json!(
+                    issue
+                        .get("position")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(i as u64 + 1)
+                ),
+            );
             if let Value::Object(rest) = format_issue_toon_obj(issue) {
                 row.extend(rest);
             }
@@ -1118,7 +1128,10 @@ mod toon_tests {
     #[test]
     fn test_view_shows_completed_date() {
         let issue = sample_view_issue_done();
-        let output = format_view(&issue, &crate::domain::relations::edges_from_node(&issue).unwrap());
+        let output = format_view(
+            &issue,
+            &crate::domain::relations::edges_from_node(&issue).unwrap(),
+        );
         assert!(output.contains("Completed: 2026-05-01"));
         assert!(output.contains("Started: 2026-04-21"));
         assert!(output.contains("Updated: 2026-05-01"));
@@ -1128,7 +1141,10 @@ mod toon_tests {
     #[test]
     fn test_view_backlog_omits_completed() {
         let issue = sample_view_issue_backlog();
-        let output = format_view(&issue, &crate::domain::relations::edges_from_node(&issue).unwrap());
+        let output = format_view(
+            &issue,
+            &crate::domain::relations::edges_from_node(&issue).unwrap(),
+        );
         assert!(!output.contains("Completed:"));
         assert!(!output.contains("Started:"));
         assert!(output.contains("Created: 2026-05-01"));
@@ -1138,7 +1154,10 @@ mod toon_tests {
     #[test]
     fn test_view_created_is_yyyy_mm_dd() {
         let issue = sample_view_issue_done();
-        let output = format_view(&issue, &crate::domain::relations::edges_from_node(&issue).unwrap());
+        let output = format_view(
+            &issue,
+            &crate::domain::relations::edges_from_node(&issue).unwrap(),
+        );
         assert!(output.contains("Created: 2026-04-20"));
         assert!(!output.contains("Created: today"));
         assert!(!output.contains("Created: 16d"));

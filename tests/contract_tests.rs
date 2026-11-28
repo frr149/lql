@@ -17,7 +17,8 @@ use lql::domain::ids::{ProjectId, ProjectRef};
 use lql::order::{Target, create_at, read_order};
 
 fn env(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("set {name} (a throw-away project, never a real epic)"))
+    std::env::var(name)
+        .unwrap_or_else(|_| panic!("set {name} (a throw-away project, never a real epic)"))
 }
 
 #[test]
@@ -38,9 +39,14 @@ fn contract_linear_sort_order_on_create() {
             serde_json::json!({"input": {"title": "lql contract test", "teamId": team, "projectId": project.id.as_str()}}),
         )
         .expect("create");
-    let so = data["issueCreate"]["issue"]["sortOrder"].as_f64().expect("sortOrder");
+    let so = data["issueCreate"]["issue"]["sortOrder"]
+        .as_f64()
+        .expect("sortOrder");
     if let Some(min) = before.issues().first() {
-        assert!(so < min.sort_order.get(), "FakeLinear assumes new issues go to the top");
+        assert!(
+            so < min.sort_order.get(),
+            "FakeLinear assumes new issues go to the top"
+        );
     }
 
     // 2. create_at(Last) ends last, confirmed by re-reading.

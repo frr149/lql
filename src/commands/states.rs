@@ -12,7 +12,11 @@ pub fn run(config: &Config, opts: &StatesOpts) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn states_output(client: &dyn GraphQLClient, team: &str, json: bool) -> Result<String, String> {
+pub(crate) fn states_output(
+    client: &dyn GraphQLClient,
+    team: &str,
+    json: bool,
+) -> Result<String, String> {
     let meta = LinearMeta::fetch(client)?;
     let team = meta.find_team(team)?;
     let rows: Vec<serde_json::Value> = team

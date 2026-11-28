@@ -229,7 +229,10 @@ fn test_view_format_with_real_data() {
     let fixture = load_fixture("issue_tool_33.json");
     let issue = &fixture["data"]["issues"]["nodes"][0];
 
-    let formatted = lql::format::format_view(issue, &lql::domain::relations::edges_from_node(issue).unwrap());
+    let formatted = lql::format::format_view(
+        issue,
+        &lql::domain::relations::edges_from_node(issue).unwrap(),
+    );
 
     assert!(formatted.contains("TOOL-33"), "Should contain identifier");
     assert!(formatted.contains("Scaffolding"), "Should contain title");

@@ -47,7 +47,10 @@ pub(crate) fn update_output(
         .get("id")
         .and_then(|v| v.as_str())
         .ok_or("Could not get issue UUID")?;
-    let key = issue["identifier"].as_str().unwrap_or(&opts.issue_id).to_string();
+    let key = issue["identifier"]
+        .as_str()
+        .unwrap_or(&opts.issue_id)
+        .to_string();
     let team_key = issue
         .get("team")
         .and_then(|t| t.get("key"))
@@ -58,15 +61,20 @@ pub(crate) fn update_output(
     // Every requested change, resolved to Linear ids at the border (M10).
     let mut changes = Vec::new();
     if let Some(ref target_team_key) = opts.team {
-        changes.push(FieldChange::Team { id: TeamId::from_linear(meta.find_team(target_team_key)?.id.clone()) });
+        changes.push(FieldChange::Team {
+            id: TeamId::from_linear(meta.find_team(target_team_key)?.id.clone()),
+        });
     }
     if let Some(ref state_str) = opts.state {
         let effective_team = match opts.team {
             Some(ref target_key) => meta.find_team(target_key)?,
             None => team,
         };
-        let state = meta.find_state_for_mutation(effective_team, state_str, &config.state_aliases)?;
-        changes.push(FieldChange::State { id: StateId::from_linear(state.id.clone()) });
+        let state =
+            meta.find_state_for_mutation(effective_team, state_str, &config.state_aliases)?;
+        changes.push(FieldChange::State {
+            id: StateId::from_linear(state.id.clone()),
+        });
     }
     if let Some(ref prio) = opts.priority {
         let p = cli::normalize_priority(prio, &config.priority_aliases)?;
@@ -79,7 +87,9 @@ pub(crate) fn update_output(
                 id: ProjectId::from_linear(project.id.clone()),
                 name: project.name.clone(),
             },
-            placement: explicit_target.clone().map_or(PlacementRequest::DefaultLast, PlacementRequest::At),
+            placement: explicit_target
+                .clone()
+                .map_or(PlacementRequest::DefaultLast, PlacementRequest::At),
         }));
     }
     // Labels (additive). Current labels are preserved by ID. Re-resolving them by
@@ -152,14 +162,17 @@ pub(crate) fn update_output(
     Ok(if opts.json {
         let mut v = outcome.to_json(&key);
         if let crate::order::Placement::Placed(report) = &placement
-            && let (Some(obj), serde_json::Value::Object(pos)) = (v.as_object_mut(), report.to_json())
+            && let (Some(obj), serde_json::Value::Object(pos)) =
+                (v.as_object_mut(), report.to_json())
         {
             obj.extend(pos);
         }
         v.to_string()
     } else {
         match &placement {
-            crate::order::Placement::Placed(report) => format!("{}\n  {}", outcome.line(&key), report.line()),
+            crate::order::Placement::Placed(report) => {
+                format!("{}\n  {}", outcome.line(&key), report.line())
+            }
             crate::order::Placement::NoProject => outcome.line(&key),
         }
     })
@@ -194,11 +207,10 @@ pub fn find_issue_by_identifier(
         .ok_or_else(|| format!("{identifier} not found."))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake_linear::{Fault, FakeLinear};
+    use crate::fake_linear::{FakeLinear, Fault};
 
     // --- ERR-53: issue no encontrada (API devuelve nodes vacío) ---
     #[test]
@@ -224,7 +236,10 @@ mod tests {
     #[test]
     fn test_find_issue_malformed_response() {
         let client = FakeLinear::new();
-        client.fault("issueByIdentifier", Fault::Respond(serde_json::json!({"something": "else"})));
+        client.fault(
+            "issueByIdentifier",
+            Fault::Respond(serde_json::json!({"something": "else"})),
+        );
         let err = find_issue_by_identifier(&client, "PROD-587").unwrap_err();
         assert!(err.contains("not found"), "{err}");
     }
@@ -382,14 +397,21 @@ mod tests {
         let fake = FakeLinear::new();
         let k = fake.add_issue("x", None, 0.0);
         let err = upd(&fake, &[&k, "--state", "Duplicate"]).unwrap_err();
-        assert!(err.contains(&format!("lql relate {k} duplicate-of <CANONICAL>")), "{err}");
+        assert!(
+            err.contains(&format!("lql relate {k} duplicate-of <CANONICAL>")),
+            "{err}"
+        );
     }
 
     #[test]
     fn test_update_without_changes_is_error() {
         let fake = FakeLinear::new();
         let k = fake.add_issue("x", None, 0.0);
-        assert!(upd(&fake, &[&k]).unwrap_err().contains("No changes specified"));
+        assert!(
+            upd(&fake, &[&k])
+                .unwrap_err()
+                .contains("No changes specified")
+        );
         assert_eq!(fake.mutation_count(), 0);
     }
 
@@ -403,7 +425,10 @@ mod tests {
         let b = fake.add_issue("b", Some(&p), 1.0);
         let out = upd(&fake, &[&a, "--project", "P", "--title", "a2"]).unwrap();
         assert_eq!(fake.order_of(&p), [a.clone(), b.clone()]);
-        assert!(out.contains("updated: title") && out.contains("position 1/2"), "{out}");
+        assert!(
+            out.contains("updated: title") && out.contains("position 1/2"),
+            "{out}"
+        );
         upd(&fake, &[&a, "--project", "P", "--last"]).unwrap();
         assert_eq!(fake.order_of(&p), [b, a]);
     }

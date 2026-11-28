@@ -107,9 +107,18 @@ mod tests {
 
     #[test]
     fn test_epic_status_targets_both_levels() {
-        assert_eq!(epic_status_targets(EpicStatus::Canceled), (InitiativeStatus::Canceled, ProjectStatusType::Canceled));
-        assert_eq!(epic_status_targets(EpicStatus::Active), (InitiativeStatus::Active, ProjectStatusType::Started));
-        assert_eq!(EpicStatus::from_str("done", true), Ok(EpicStatus::Completed));
+        assert_eq!(
+            epic_status_targets(EpicStatus::Canceled),
+            (InitiativeStatus::Canceled, ProjectStatusType::Canceled)
+        );
+        assert_eq!(
+            epic_status_targets(EpicStatus::Active),
+            (InitiativeStatus::Active, ProjectStatusType::Started)
+        );
+        assert_eq!(
+            EpicStatus::from_str("done", true),
+            Ok(EpicStatus::Completed)
+        );
     }
 
     #[test]

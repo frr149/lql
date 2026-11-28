@@ -118,7 +118,7 @@ fn delete(client: &dyn GraphQLClient, opts: &LabelsDeleteOpts) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake_linear::{Fault, FakeLinear};
+    use crate::fake_linear::{FakeLinear, Fault};
 
     // --- Create tests ---
 
@@ -136,7 +136,14 @@ mod tests {
         let result = create(&client, &opts);
         assert!(result.is_ok(), "Create should succeed: {result:?}");
         assert_eq!(client.calls().len(), 2); // meta + create
-        assert!(client.state.borrow().labels.iter().any(|l| l.name == "new-label"));
+        assert!(
+            client
+                .state
+                .borrow()
+                .labels
+                .iter()
+                .any(|l| l.name == "new-label")
+        );
     }
 
     #[test]
@@ -237,7 +244,14 @@ mod tests {
         let result = delete(&client, &opts);
         assert!(result.is_ok(), "Delete should succeed: {result:?}");
         assert_eq!(client.calls().len(), 2); // meta + delete
-        assert!(!client.state.borrow().labels.iter().any(|l| l.name == "reactor"));
+        assert!(
+            !client
+                .state
+                .borrow()
+                .labels
+                .iter()
+                .any(|l| l.name == "reactor")
+        );
     }
 
     #[test]

@@ -189,9 +189,7 @@ impl Renamer {
             return f.clone();
         }
         let fake = self.fake_for(cat);
-        let prev = self
-            .inverse
-            .insert(fake.clone(), (cat, real.to_string()));
+        let prev = self.inverse.insert(fake.clone(), (cat, real.to_string()));
         assert!(prev.is_none(), "Renamer produced a colliding fake {fake}");
         self.forward.insert((cat, real.to_string()), fake.clone());
         fake
@@ -448,9 +446,8 @@ fn guard_value(path: &str, key: Option<&str>, v: &Value, findings: &mut Vec<Stri
                 findings.push(format!("{path}: URL not from the anonymizer"));
             }
             if let Some(k) = key {
-                let text_key = TITLE_KEYS.contains(&k)
-                    || NAME_KEYS.contains(&k)
-                    || TEXT_KEYS.contains(&k);
+                let text_key =
+                    TITLE_KEYS.contains(&k) || NAME_KEYS.contains(&k) || TEXT_KEYS.contains(&k);
                 if text_key && !generic_text(k, s) {
                     findings.push(format!("{path}: free text in {k:?} is not generic"));
                 }
@@ -572,7 +569,10 @@ mod tests {
         assert_eq!(issue["sortOrder"], serde_json::json!(-160000.0));
         assert_eq!(issue["relations"]["nodes"][0]["type"], "blocks");
         assert_eq!(issue["identifier"], "XA-1");
-        assert_eq!(issue["relations"]["nodes"][0]["relatedIssue"]["identifier"], "XA-2");
+        assert_eq!(
+            issue["relations"]["nodes"][0]["relatedIssue"]["identifier"],
+            "XA-2"
+        );
         // The query literal for the same key maps to the same fake.
         assert!(a["queries"][0].as_str().unwrap().contains("\"XA-1\""));
     }
@@ -609,10 +609,14 @@ mod tests {
         let dir = fixtures_dir();
         let mut checked = 0;
         for entry in walk(&dir) {
-            let rel = entry.strip_prefix(&dir).unwrap().to_string_lossy().to_string();
+            let rel = entry
+                .strip_prefix(&dir)
+                .unwrap()
+                .to_string_lossy()
+                .to_string();
             let text = std::fs::read_to_string(&entry).unwrap();
-            let doc: Value = serde_json::from_str(&text)
-                .unwrap_or_else(|e| panic!("{rel}: invalid JSON: {e}"));
+            let doc: Value =
+                serde_json::from_str(&text).unwrap_or_else(|e| panic!("{rel}: invalid JSON: {e}"));
             let findings = if LEGACY_FIXTURES.contains(&rel.as_str()) {
                 legacy_findings(&doc)
             } else {
@@ -651,7 +655,12 @@ mod tests {
             prop_oneof![
                 prop::collection::vec(inner.clone(), 0..4).prop_map(Value::Array),
                 prop::collection::btree_map(
-                    prop_oneof![Just("title".to_string()), Just("id".to_string()), Just("x".to_string()), Just("name".to_string())],
+                    prop_oneof![
+                        Just("title".to_string()),
+                        Just("id".to_string()),
+                        Just("x".to_string()),
+                        Just("name".to_string())
+                    ],
                     inner,
                     0..4
                 )
@@ -664,7 +673,9 @@ mod tests {
         match v {
             Value::String(_) => Value::String(String::new()),
             Value::Array(a) => Value::Array(a.iter().map(shape).collect()),
-            Value::Object(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), shape(v))).collect()),
+            Value::Object(m) => {
+                Value::Object(m.iter().map(|(k, v)| (k.clone(), shape(v))).collect())
+            }
             other => other.clone(),
         }
     }
