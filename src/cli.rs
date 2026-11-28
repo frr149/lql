@@ -460,7 +460,7 @@ pub enum EpicAction {
 
 #[derive(Parser, Debug)]
 pub struct EpicCheckOpts {
-    /// Epic ID (slugId, UUID, or Linear URL)
+    /// Epic ID (slugId, UUID, name, or Linear URL)
     pub epic_id: crate::domain::ids::EpicRef,
 }
 
@@ -532,7 +532,7 @@ impl RequiredPositionArgs {
 
 #[derive(Parser, Debug)]
 pub struct EpicMoveOpts {
-    /// Epic ID (slugId, UUID, or Linear URL)
+    /// Epic ID (slugId, UUID, name, or Linear URL)
     pub epic_id: crate::domain::ids::EpicRef,
 
     /// Issues to move, kept together in this order
@@ -586,7 +586,7 @@ pub struct EpicListOpts {
 
 #[derive(Parser, Debug)]
 pub struct EpicViewOpts {
-    /// Epic ID (slugId, UUID, or Linear URL)
+    /// Epic ID (slugId, UUID, name, or Linear URL)
     pub epic_id: crate::domain::ids::EpicRef,
 
     /// Also print the epic's long body (hidden by default)
@@ -604,7 +604,7 @@ pub struct EpicViewOpts {
 
 #[derive(Parser, Debug)]
 pub struct EpicAddOpts {
-    /// Epic ID (slugId, UUID, or Linear URL)
+    /// Epic ID (slugId, UUID, name, or Linear URL)
     pub epic_id: crate::domain::ids::EpicRef,
 
     /// Issue IDs to assign (placed together, in this order; default: at the end)
@@ -617,7 +617,7 @@ pub struct EpicAddOpts {
 
 #[derive(Parser, Debug)]
 pub struct EpicUpdateOpts {
-    /// Epic ID (slugId, UUID, or Linear URL)
+    /// Epic ID (slugId, UUID, name, or Linear URL)
     pub epic_id: crate::domain::ids::EpicRef,
 
     /// Change title (applied to initiative + backing project, truncated)
@@ -651,7 +651,7 @@ pub struct EpicUpdateOpts {
 
 #[derive(Parser, Debug)]
 pub struct EpicCommentOpts {
-    /// Epic ID (slugId, UUID, or Linear URL)
+    /// Epic ID (slugId, UUID, name, or Linear URL)
     pub epic_id: crate::domain::ids::EpicRef,
 
     /// Comment text

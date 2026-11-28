@@ -919,11 +919,16 @@ pub(crate) fn validate_target_date(date: &str) -> Result<(), String> {
 fn build_epic_ref_filter(epic_ref: &crate::domain::ids::EpicRef) -> Value {
     use crate::domain::ids::EpicRef;
     let or_conditions = match epic_ref {
-        EpicRef::Slug(slug) => vec![serde_json::json!({"slugId": {"eq": slug.as_str()}})],
+        // A slug-shaped word may also be a one-word name.
+        EpicRef::Slug(slug) => vec![
+            serde_json::json!({"slugId": {"eq": slug.as_str()}}),
+            serde_json::json!({"name": {"eqIgnoreCase": slug.as_str()}}),
+        ],
         EpicRef::Id(id) => vec![
             serde_json::json!({"slugId": {"eq": id.as_str()}}),
             serde_json::json!({"id": {"eq": id.as_str()}}),
         ],
+        EpicRef::Name(name) => vec![serde_json::json!({"name": {"eqIgnoreCase": name}})],
     };
     serde_json::json!({ "or": or_conditions })
 }
@@ -939,12 +944,44 @@ fn find_epic_by_ref(
         serde_json::json!({ "filter": filter }),
     )?;
 
-    data.get("initiatives")
+    let nodes = data
+        .get("initiatives")
         .and_then(|i| i.get("nodes"))
         .and_then(|n| n.as_array())
-        .and_then(|nodes| nodes.first())
         .cloned()
-        .ok_or_else(|| format!("Epic \"{epic_ref}\" not found."))
+        .unwrap_or_default();
+    pick_epic(nodes, epic_ref)
+}
+
+/// The epic a reference names among the candidates Linear returned. An exact
+/// slug or id wins over a name; two epics with the same name are ambiguous
+/// (never silently the first one).
+fn pick_epic(nodes: Vec<Value>, epic_ref: &crate::domain::ids::EpicRef) -> Result<Value, String> {
+    let wanted = epic_ref.to_string();
+    let by_key = |n: &Value| {
+        n.get("slugId").and_then(Value::as_str) == Some(wanted.as_str())
+            || n.get("id").and_then(Value::as_str) == Some(wanted.as_str())
+    };
+    if let Some(exact) = nodes.iter().find(|n| by_key(n)) {
+        return Ok(exact.clone());
+    }
+    match nodes.as_slice() {
+        [] => Err(format!(
+            "Epic \"{epic_ref}\" not found (by slug, UUID or name; see lql epic list)."
+        )),
+        [one] => Ok(one.clone()),
+        many => {
+            let slugs: Vec<&str> = many
+                .iter()
+                .filter_map(|n| n.get("slugId").and_then(Value::as_str))
+                .collect();
+            Err(format!(
+                "{} epics are named \"{epic_ref}\": {}. Use the slug.",
+                many.len(),
+                slugs.join(", ")
+            ))
+        }
+    }
 }
 
 /// Fetches the issues of every backing project and nests them back under each
@@ -1218,10 +1255,11 @@ mod tests {
         let or = filter["or"].as_array().expect("filter has an `or` array");
         assert_eq!(
             or.len(),
-            1,
-            "a slug ref must produce only the slugId clause"
+            2,
+            "a slug ref produces the slugId clause and the one-word-name clause"
         );
         assert!(or[0].get("slugId").is_some());
+        assert_eq!(or[1]["name"]["eqIgnoreCase"], "d9994a56fc60");
         assert!(
             or.iter().all(|c| c.get("id").is_none()),
             "no `id` clause may be sent for a non-UUID slug: {filter}"
@@ -1246,7 +1284,10 @@ mod tests {
         );
         let or = filter["or"].as_array().unwrap();
         assert_eq!(or[0]["slugId"]["eq"], "pre-locale");
-        assert_eq!(or.len(), 1, "a slug extracted from a URL is not a UUID");
+        assert!(
+            or.iter().all(|c| c.get("id").is_none()),
+            "a slug extracted from a URL is not a UUID: {filter}"
+        );
     }
 
     // --- Bug 2: a long body must go to `content`, never the capped `description` ---
@@ -1653,6 +1694,45 @@ mod tests {
             }
         }
         (fake, epic, p, map)
+    }
+
+    #[test]
+    fn test_epic_check_accepts_the_epic_name_any_case() {
+        let (fake, _, _, _) = fixture_epic();
+        let (slug, _) = fake.add_epic("Fuente única y calendarios");
+        for name in ["Fuente única y calendarios", "fuente ÚNICA y calendarios"] {
+            let (out, _) = check_output(&fake, &name.parse().unwrap()).unwrap();
+            assert!(
+                out.contains("consistent") || out.contains("blocks"),
+                "{out}"
+            );
+        }
+        // Like Linear (checked live): case folds, accents do not.
+        let err = check_output(&fake, &"Fuente unica y calendarios".parse().unwrap()).unwrap_err();
+        assert!(err.contains("not found"), "{err}");
+        let by_name = view_output(&fake, &view_opts("Fuente única y calendarios")).unwrap();
+        assert_eq!(by_name, view_output(&fake, &view_opts(&slug)).unwrap());
+    }
+
+    #[test]
+    fn test_epic_name_shared_by_two_epics_is_ambiguous() {
+        let fake = FakeLinear::new();
+        let (a, _) = fake.add_epic("Twin");
+        let (b, _) = fake.add_epic("Twin");
+        let err = check_output(&fake, &"Twin".parse().unwrap()).unwrap_err();
+        assert!(
+            err.contains(&a) && err.contains(&b) && err.contains("slug"),
+            "{err}"
+        );
+        // The slug still picks exactly one.
+        assert!(check_output(&fake, &a.parse().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn test_unknown_epic_name_is_not_found() {
+        let fake = FakeLinear::new();
+        let err = check_output(&fake, &"No such epic".parse().unwrap()).unwrap_err();
+        assert!(err.contains("not found"), "{err}");
     }
 
     // AX-17: on 28-nov four issues sat above an issue that blocks them (three

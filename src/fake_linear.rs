@@ -1086,13 +1086,22 @@ impl FakeLinear {
                 .as_array()
                 .and_then(|ors| ors.iter().find_map(|o| o["id"]["eq"].as_str()))
         });
+        // Linear's `eqIgnoreCase`: equality after Unicode lowercasing (so
+        // "ÚNICA" matches "única"; accents are not folded away).
+        let wanted_name = f["name"]["eqIgnoreCase"].as_str().or_else(|| {
+            f["or"]
+                .as_array()
+                .and_then(|ors| ors.iter().find_map(|o| o["name"]["eqIgnoreCase"].as_str()))
+        });
+        let wanted_name = wanted_name.map(str::to_lowercase);
         let nodes: Vec<Value> = s
             .initiatives
             .iter()
             .filter(|i| {
-                (wanted_slug.is_none() && wanted_id.is_none())
+                (wanted_slug.is_none() && wanted_id.is_none() && wanted_name.is_none())
                     || wanted_slug == Some(i.slug.as_str())
                     || wanted_id == Some(i.id.as_str())
+                    || wanted_name.as_deref() == Some(i.name.to_lowercase().as_str())
             })
             .map(|i| {
                 let projects: Vec<Value> = i

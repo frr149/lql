@@ -171,12 +171,15 @@ impl SlugId {
     }
 }
 
-/// How the user names an epic: its slug or its UUID. A Linear initiative URL
-/// is parsed to its slug at the border; anything else is rejected there.
+/// How the user names an epic: its slug, its UUID or its name. A Linear
+/// initiative URL is parsed to its slug at the border. Text that cannot be a
+/// slug (spaces, accents, punctuation) is a name; a slug-shaped word may also
+/// be a one-word name, so the lookup tries both (slug or id first).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum EpicRef {
     Slug(SlugId),
     Id(InitiativeId),
+    Name(String),
 }
 
 impl FromStr for EpicRef {
@@ -202,9 +205,12 @@ impl FromStr for EpicRef {
         {
             return Ok(EpicRef::Slug(SlugId(candidate.to_string())));
         }
-        Err(format!(
-            "Invalid epic reference \"{s}\". Use its slug, UUID or Linear URL (see lql epic list)"
-        ))
+        if candidate.is_empty() || candidate.contains('/') {
+            return Err(format!(
+                "Invalid epic reference \"{s}\". Use its slug, UUID, name or Linear URL (see lql epic list)"
+            ));
+        }
+        Ok(EpicRef::Name(candidate.to_string()))
     }
 }
 
@@ -213,6 +219,7 @@ impl fmt::Display for EpicRef {
         match self {
             EpicRef::Slug(s) => f.write_str(s.as_str()),
             EpicRef::Id(i) => f.write_str(i.as_str()),
+            EpicRef::Name(n) => f.write_str(n),
         }
     }
 }
@@ -274,6 +281,18 @@ mod tests {
     }
 
     #[test]
+    fn test_epic_ref_parses_a_name() {
+        assert_eq!(
+            "Fuente única y calendarios".parse::<EpicRef>().unwrap(),
+            EpicRef::Name("Fuente única y calendarios".into())
+        );
+        assert_eq!(
+            "  two words ".parse::<EpicRef>().unwrap().to_string(),
+            "two words"
+        );
+    }
+
+    #[test]
     fn test_epic_ref_parse() {
         assert_eq!(
             "pre-locale".parse::<EpicRef>().unwrap().to_string(),
@@ -289,13 +308,7 @@ mod tests {
             "bac8bf6d-b199-4a74-91a9-657adeac8ab4".parse::<EpicRef>(),
             Ok(EpicRef::Id(_))
         ));
-        for bad in [
-            "",
-            "  ",
-            "https://linear.app/example-org/project/x",
-            "two words",
-            "a/b",
-        ] {
+        for bad in ["", "  ", "https://linear.app/example-org/project/x", "a/b"] {
             assert!(
                 bad.parse::<EpicRef>().is_err(),
                 "{bad:?} should be rejected"
