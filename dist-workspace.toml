@@ -19,6 +19,8 @@ install-path = "CARGO_HOME"
 publish-jobs = ["homebrew"]
 # Whether to install an updater program
 install-updater = true
+# Generate and upload a CycloneDX SBOM for each release
+cargo-cyclonedx = true
 
 # GitHub retired the macos-14 arm64 image ("configuration 'macos-14-arm64-us-default'
 # is not supported", v1.9.0 run 46129660492); dist 0.31 still defaults to it.
