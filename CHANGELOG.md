@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.0](https://github.com/frr149/lql/releases/tag/v1.11.0) - 2026-12-06
+
+### Added
+
+- generate a CycloneDX SBOM (`lql.cdx.xml`) and attach it to each GitHub release
+
 ## [1.10.1](https://github.com/frr149/lql/releases/tag/v1.10.1) - 2026-11-28
 
 ### Fixed
