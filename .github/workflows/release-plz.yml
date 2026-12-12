@@ -54,7 +54,7 @@ jobs:
         run: .github/scripts/token-guard.sh frr149/lql frr149/homebrew-tools
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        uses: dtolnay/rust-toolchain@492818064124c6a36bcda892f08399032715a965 # stable
 
       - name: Run release-plz
         id: release-plz
