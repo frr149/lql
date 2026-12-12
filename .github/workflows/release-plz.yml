@@ -1,52 +1,77 @@
 name: Release PLZ
 
-permissions:
-  pull-requests: write
-  contents: write
+# Tokens come from the GitHub App frr149-lql-release (TOOL-253): each run mints its own token, valid for one
+# hour and revoked when the job ends. Never a personal token: see the ci-secrets skill.
+permissions: {}
 
 on:
   push:
     branches:
       - main
   # Manual escape hatch: if a push to main fails to spin up the release-plz
-  # job (rare but happens — e.g. PR-merge → push events that don't propagate
-  # to Actions for whatever reason), run `gh workflow run "Release PLZ"` to
-  # nudge it.
+  # job, run `gh workflow run "Release PLZ"` to nudge it.
   workflow_dispatch:
 
 jobs:
   release-plz:
     name: Release PLZ
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      # Metadata-only token without a repository limit: lets token-guard see every repository the App reaches.
+      - name: Mint guard token
+        id: guard-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app] metadata-only, so token-guard sees every repo the App reaches
+          permission-metadata: read
+
+      # Must be an App token, not the default GITHUB_TOKEN: a tag pushed with GITHUB_TOKEN does not trigger
+      # other workflows, so cargo-dist's release.yml would never fire.
+      - name: Mint release token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          repositories: lql
+          permission-contents: write
+          permission-pull-requests: write
+
+      # release-plz pushes the tag with the credentials checkout leaves behind; nothing uploads artifacts here.
+      - name: Checkout # zizmor: ignore[artipacked]
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          token: ${{ steps.token.outputs.token }}
+
+      - name: Token guard
+        env:
+          GH_TOKEN: ${{ steps.guard-token.outputs.token }}
+        run: .github/scripts/token-guard.sh frr149/lql frr149/homebrew-tools
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Run release-plz
         id: release-plz
-        uses: release-plz/action@v0.5
+        uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
         # No `command:` → runs both `release` (tags any merged version bump)
-        # and `release-pr` (opens/updates the next release PR). Previously only
-        # `release-pr` ran, so tags were never created and releases stalled.
+        # and `release-pr` (opens/updates the next release PR).
         env:
-          # Must be a PAT, not the default GITHUB_TOKEN: a tag pushed with
-          # GITHUB_TOKEN does not trigger other workflows, so cargo-dist's
-          # release.yml would never fire. The PAT lets the tag push trigger
-          # the cross-platform binary release.
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.token.outputs.token }}
 
       - name: Notify Telegram
         if: steps.release-plz.outputs.prs_created == 'true'
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          PRS: ${{ steps.release-plz.outputs.prs }}
         run: |
-          PR_URL=$(echo '${{ steps.release-plz.outputs.prs }}' | jq -r '.[0].html_url // "https://github.com/frr149/lql/pulls"')
+          PR_URL=$(echo "$PRS" | jq -r '.[0].html_url // "https://github.com/frr149/lql/pulls"')
           curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
             -d chat_id="${TELEGRAM_CHAT_ID}" \
             -d parse_mode=Markdown \

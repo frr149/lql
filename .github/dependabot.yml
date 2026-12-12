@@ -1,0 +1,10 @@
+# Keeps the SHA-pinned actions up to date (TOOL-253). The cooldown leaves a few days for a compromised release
+# to be noticed and pulled before it reaches us.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

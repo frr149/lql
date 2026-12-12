@@ -16,7 +16,8 @@ targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-da
 # Path that installers should place binaries in
 install-path = "CARGO_HOME"
 # Publish jobs to run in CI
-publish-jobs = ["homebrew"]
+# Custom job: mints a GitHub App token limited to the tap (TOOL-253)
+publish-jobs = ["./publish-homebrew"]
 # Whether to install an updater program
 install-updater = true
 # Generate and upload a CycloneDX SBOM for each release
@@ -26,3 +27,14 @@ cargo-cyclonedx = true
 # is not supported", v1.9.0 run 46129660492); dist 0.31 still defaults to it.
 [dist.github-custom-runners]
 aarch64-apple-darwin = "macos-15"
+
+# Every action pinned to a full commit SHA (TOOL-253; the repo requires it: sha_pinning_required)
+[dist.github-action-commits]
+"actions/checkout" = "d23441a48e516b6c34aea4fa41551a30e30af803" # v6
+"actions/upload-artifact" = "b7c566a772e6b6bfb58ed0dc250532a479d7789f" # v6
+"actions/download-artifact" = "37930b1c2abaa49bbe596cd826c3c89aef350131" # v7
+
+# The custom tap job checks out this repo (token-guard) with GITHUB_TOKEN: it needs contents: read, which dist
+# does not grant to publish jobs by default.
+[dist.github-custom-job-permissions]
+"publish-homebrew" = { contents = "read" }

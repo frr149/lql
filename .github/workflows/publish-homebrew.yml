@@ -1,0 +1,92 @@
+name: Publish Homebrew formula
+
+# Custom cargo-dist publish job (`publish-jobs = ["./publish-homebrew"]`): dist's built-in job reads a fixed
+# personal-token secret, this one mints a GitHub App token limited to the tap (TOOL-253, ci-secrets skill).
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+# No workflow-level `permissions:` here: in a called workflow it caps the job below (startup_failure in v0.1.1).
+
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    if: ${{ !fromJson(inputs.plan).announcement_is_prerelease || fromJson(inputs.plan).publish_prereleases }}
+    env:
+      PLAN: ${{ inputs.plan }}
+      GITHUB_USER: "frr149-lql-release[bot]"
+      GITHUB_EMAIL: "frr149-lql-release[bot]@users.noreply.github.com"
+    steps:
+      - name: Mint guard token
+        id: guard-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app] metadata-only, so token-guard sees every repo the App reaches
+          permission-metadata: read
+
+      - name: Mint tap token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: homebrew-tools
+          permission-contents: write
+
+      - name: Checkout token-guard
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: self
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Token guard
+        env:
+          GH_TOKEN: ${{ steps.guard-token.outputs.token }}
+        run: self/.github/scripts/token-guard.sh frr149/lql frr149/homebrew-tools
+
+      - name: Checkout tap
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: true
+          repository: "frr149/homebrew-tools"
+          token: ${{ steps.token.outputs.token }}
+          path: tap
+
+      # So we have access to the formula
+      - name: Fetch homebrew formulae
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: artifacts-*
+          path: tap/Formula/
+          merge-multiple: true
+
+      # Same as cargo-dist's built-in job: find releases with a *.rb file and publish with that filename.
+      - name: Commit formula files
+        working-directory: tap
+        run: |
+          git config --global user.name "${GITHUB_USER}"
+          git config --global user.email "${GITHUB_EMAIL}"
+
+          for release in $(echo "$PLAN" | jq --compact-output '.releases[] | select([.artifacts[] | endswith(".rb")] | any)'); do
+            filename=$(echo "$release" | jq '.artifacts[] | select(endswith(".rb"))' --raw-output)
+            name=$(echo "$filename" | sed "s/\.rb$//")
+            version=$(echo "$release" | jq .app_version --raw-output)
+
+            export PATH="/home/linuxbrew/.linuxbrew/bin:$PATH"
+            brew update
+            # We avoid reformatting user-provided data such as the app description and homepage.
+            brew style --except-cops FormulaAudit/Homepage,FormulaAudit/Desc,FormulaAuditStrict --fix "Formula/${filename}" || true
+
+            git add "Formula/${filename}"
+            git commit -m "${name} ${version}"
+          done
+          git push
