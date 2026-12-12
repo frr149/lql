@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.1](https://github.com/frr149/lql/releases/tag/v1.11.1) - 2026-12-12
+
+### Security
+
+- Releases are published with short-lived GitHub App tokens instead of a
+  personal access token; every CI action is pinned to a full commit SHA.
+
 ## [1.11.0](https://github.com/frr149/lql/releases/tag/v1.11.0) - 2026-12-06
 
 ### Added
