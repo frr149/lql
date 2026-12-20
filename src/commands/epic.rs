@@ -17,6 +17,17 @@ pub fn run(config: &Config, opts: &EpicOpts) -> Result<(), String> {
         EpicAction::List(opts) => run_list(config, opts),
         EpicAction::View(opts) => run_view(config, opts),
         EpicAction::Add(opts) => run_add(config, opts),
+        EpicAction::Link(opts) => {
+            let client = Client::new(&config.auth)?;
+            let out = link_output(&client, &opts.epic_id, &opts.project, opts.link_mode.mode())?;
+            println!("{out}");
+            Ok(())
+        }
+        EpicAction::Unlink(opts) => {
+            let client = Client::new(&config.auth)?;
+            println!("{}", unlink_output(&client, &opts.epic_id, &opts.project)?);
+            Ok(())
+        }
         EpicAction::Update(opts) => run_update(config, opts),
         EpicAction::Comment(opts) => run_comment(config, opts),
         EpicAction::Move(opts) => {
@@ -188,6 +199,19 @@ pub(crate) fn move_output(
 }
 
 fn run_create(config: &Config, opts: &EpicCreateOpts) -> Result<(), String> {
+    if let Some(project) = &opts.project {
+        let client = Client::new(&config.auth)?;
+        let body =
+            get_description_from_args(opts.description.as_ref(), opts.description_file.as_ref())?;
+        let epic = create_epic_with_project(
+            &client,
+            &opts.title,
+            body.as_deref(),
+            project,
+            opts.link_mode.mode(),
+        )?;
+        return print_created_epic(&epic, opts.json);
+    }
     let cwd = std::env::current_dir().map_err(|e| format!("Could not get cwd: {e}"))?;
     let client = Client::new(&config.auth)?;
     let meta = LinearMeta::fetch(&client)?;
@@ -217,16 +241,15 @@ fn run_create(config: &Config, opts: &EpicCreateOpts) -> Result<(), String> {
         get_description_from_args(opts.description.as_ref(), opts.description_file.as_ref())?;
 
     let epic = create_epic(&client, &opts.title, body.as_deref(), &team_ids)?;
+    print_created_epic(&epic, opts.json)
+}
 
-    if opts.json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&epic).unwrap_or_default()
-        );
+fn print_created_epic(epic: &Value, json: bool) -> Result<(), String> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(epic).unwrap_or_default());
     } else {
-        println!("{}", format::format_epic_created(&epic));
+        println!("{}", format::format_epic_created(epic));
     }
-
     Ok(())
 }
 
@@ -1329,6 +1352,329 @@ fn ensure_backing_project(
     Ok(project)
 }
 
+/// An existing project and the epics it hangs from.
+struct LinkedProject {
+    id: String,
+    slug: String,
+    name: String,
+    summary: Option<String>,
+    url: String,
+    links: Vec<crate::domain::epic_link::EpicLink>,
+}
+
+impl LinkedProject {
+    fn label(&self) -> String {
+        format!("{} ({})", self.name, self.slug)
+    }
+
+    /// The project node `epic create --json` prints under the epic.
+    fn node(&self) -> Value {
+        serde_json::json!({"id": self.id, "name": self.name, "slugId": self.slug, "url": self.url})
+    }
+}
+
+/// What a project reference names: a Linear project URL
+/// (`…/project/<name>-<slugId>`) is reduced to its slugId.
+fn project_key(project_ref: &str) -> String {
+    let trimmed = project_ref.trim().trim_end_matches('/');
+    match trimmed.split_once("/project/") {
+        Some((_, rest)) => {
+            let segment = rest.split('/').next().unwrap_or(rest);
+            segment
+                .rsplit_once('-')
+                .map_or(segment, |(_, slug)| slug)
+                .to_string()
+        }
+        None => trimmed.to_string(),
+    }
+}
+
+/// Resolves a project by slugId, UUID, URL or name (any case) with its epics.
+/// An exact slug or id wins; two projects with the same name are ambiguous.
+fn find_project_links(
+    client: &dyn GraphQLClient,
+    project_ref: &str,
+) -> Result<LinkedProject, String> {
+    use crate::domain::epic_link::EpicLink;
+    let key = project_key(project_ref);
+    let mut or = vec![
+        serde_json::json!({"slugId": {"eq": key}}),
+        serde_json::json!({"name": {"eqIgnoreCase": key}}),
+    ];
+    if crate::domain::ids::looks_like_uuid(&key) {
+        or.push(serde_json::json!({"id": {"eq": key}}));
+    }
+    let data = client.query(
+        crate::queries::PROJECT_LINKS_QUERY,
+        serde_json::json!({"filter": {"or": or}}),
+    )?;
+    let nodes = data["projects"]["nodes"]
+        .as_array()
+        .ok_or("Could not parse projects from response")?;
+    let exact = nodes
+        .iter()
+        .find(|n| n["slugId"].as_str() == Some(&key) || n["id"].as_str() == Some(&key));
+    let node = match (exact, nodes.as_slice()) {
+        (Some(n), _) => n,
+        (None, []) => {
+            return Err(format!(
+                "Project \"{project_ref}\" not found (by slug, UUID, URL or name)."
+            ));
+        }
+        (None, [one]) => one,
+        (None, many) => {
+            let slugs: Vec<&str> = many.iter().filter_map(|n| n["slugId"].as_str()).collect();
+            return Err(format!(
+                "{} projects are named \"{project_ref}\": {}. Use the slug.",
+                many.len(),
+                slugs.join(", ")
+            ));
+        }
+    };
+    let id = node["id"].as_str().ok_or("Project has no id")?.to_string();
+    let links = node["initiativeToProjects"]["nodes"]
+        .as_array()
+        .ok_or("Could not parse the project's epics from response")?
+        .iter()
+        .map(|l| {
+            Ok(EpicLink {
+                link_id: l["id"].as_str().ok_or("epic link without id")?.to_string(),
+                epic_id: l["initiative"]["id"]
+                    .as_str()
+                    .ok_or("epic link without epic")?
+                    .to_string(),
+                epic_slug: l["initiative"]["slugId"].as_str().unwrap_or("").to_string(),
+                epic_name: l["initiative"]["name"].as_str().unwrap_or("").to_string(),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(LinkedProject {
+        slug: node["slugId"].as_str().unwrap_or(&id).to_string(),
+        name: node["name"].as_str().unwrap_or("").to_string(),
+        summary: node["description"].as_str().map(str::to_string),
+        url: node["url"].as_str().unwrap_or("").to_string(),
+        id,
+        links,
+    })
+}
+
+/// Plans the link for `project`: `target` is the epic id (`None`: not created yet).
+fn plan_project_link(
+    project: &LinkedProject,
+    target: Option<&str>,
+    mode: crate::domain::epic_link::LinkMode,
+) -> Result<crate::domain::epic_link::LinkPlan, String> {
+    use crate::domain::epic_link::{has_shared_marker, plan_link};
+    plan_link(
+        &project.links,
+        target,
+        mode,
+        has_shared_marker(project.summary.as_deref()),
+        &project.label(),
+    )
+}
+
+/// Checks the marker fits before anything is written (Linear caps the summary).
+fn shared_summary(
+    project: &LinkedProject,
+    plan: &crate::domain::epic_link::LinkPlan,
+) -> Result<Option<String>, String> {
+    if plan.mark_shared {
+        crate::domain::epic_link::summary_with_marker(project.summary.as_deref())
+    } else {
+        Ok(None)
+    }
+}
+
+fn link_project(client: &dyn GraphQLClient, epic_id: &str, project_id: &str) -> Result<(), String> {
+    let data = client.query(
+        crate::queries::INITIATIVE_TO_PROJECT_CREATE_MUTATION,
+        serde_json::json!({"input": {"initiativeId": epic_id, "projectId": project_id}}),
+    )?;
+    if data["initiativeToProjectCreate"]["success"].as_bool() == Some(true) {
+        Ok(())
+    } else {
+        Err("Linear rejected the link between epic and project".into())
+    }
+}
+
+fn unlink_project(client: &dyn GraphQLClient, link_id: &str) -> Result<(), String> {
+    let data = client.query(
+        crate::queries::INITIATIVE_TO_PROJECT_DELETE_MUTATION,
+        serde_json::json!({"id": link_id}),
+    )?;
+    if data["initiativeToProjectDelete"]["success"].as_bool() == Some(true) {
+        Ok(())
+    } else {
+        Err("Linear rejected removing the project from the epic".into())
+    }
+}
+
+/// The writes after the link (removals for --move, marker for --shared). The
+/// link is created first, so a failure here never leaves the project in no
+/// epic; the error says what was done and what was not.
+fn finish_link(
+    client: &dyn GraphQLClient,
+    project: &LinkedProject,
+    plan: &crate::domain::epic_link::LinkPlan,
+    summary: Option<String>,
+    lines: &mut Vec<String>,
+) -> Result<(), String> {
+    for old in &plan.remove {
+        unlink_project(client, &old.link_id).map_err(|e| {
+            format!(
+                "{}\nCould not remove project {} from epic {}: {e}. \
+                 Retry with `lql epic unlink {} {}`.",
+                lines.join("\n"),
+                project.label(),
+                old.epic_slug,
+                old.epic_slug,
+                project.slug
+            )
+        })?;
+        lines.push(format!(
+            "  removed from epic {} {}",
+            old.epic_slug, old.epic_name
+        ));
+    }
+    if let Some(summary) = summary {
+        run_project_update(
+            client,
+            &project.id,
+            &serde_json::json!({"description": summary}),
+        )
+        .map_err(|e| {
+            format!(
+                "{}\nCould not mark project {} as shared: {e}. \
+                     `epic lint` will report it until its summary contains {}.",
+                lines.join("\n"),
+                project.label(),
+                crate::domain::epic_link::SHARED_MARKER
+            )
+        })?;
+        lines.push(format!(
+            "  marked {} (in several epics on purpose)",
+            crate::domain::epic_link::SHARED_MARKER
+        ));
+    }
+    Ok(())
+}
+
+/// `lql epic link`: links an existing project to an epic.
+pub(crate) fn link_output(
+    client: &dyn GraphQLClient,
+    epic_ref: &crate::domain::ids::EpicRef,
+    project_ref: &str,
+    mode: crate::domain::epic_link::LinkMode,
+) -> Result<String, String> {
+    let epic = find_epic_by_ref(client, epic_ref)?;
+    let epic_id = epic["id"].as_str().ok_or("Epic has no id")?;
+    let epic_slug = epic["slugId"].as_str().unwrap_or(epic_id);
+    let epic_name = epic["name"].as_str().unwrap_or("");
+    let project = find_project_links(client, project_ref)?;
+    let plan = plan_project_link(&project, Some(epic_id), mode)?;
+    let summary = shared_summary(&project, &plan)?;
+    let mut lines = Vec::new();
+    if plan.create {
+        link_project(client, epic_id, &project.id)?;
+        lines.push(format!(
+            "✓ project {} linked to epic {epic_slug} {epic_name}",
+            project.label()
+        ));
+    } else {
+        lines.push(format!(
+            "✓ project {} already in epic {epic_slug} {epic_name}",
+            project.label()
+        ));
+    }
+    finish_link(client, &project, &plan, summary, &mut lines)?;
+    Ok(lines.join("\n"))
+}
+
+/// `lql epic unlink`: takes a project out of an epic.
+pub(crate) fn unlink_output(
+    client: &dyn GraphQLClient,
+    epic_ref: &crate::domain::ids::EpicRef,
+    project_ref: &str,
+) -> Result<String, String> {
+    let epic = find_epic_by_ref(client, epic_ref)?;
+    let epic_id = epic["id"].as_str().ok_or("Epic has no id")?;
+    let epic_slug = epic["slugId"].as_str().unwrap_or(epic_id);
+    let epic_name = epic["name"].as_str().unwrap_or("");
+    let project = find_project_links(client, project_ref)?;
+    let link = crate::domain::epic_link::plan_unlink(
+        &project.links,
+        epic_id,
+        &project.label(),
+        epic_slug,
+    )?;
+    unlink_project(client, &link.link_id)?;
+    let mut out = format!(
+        "✓ project {} removed from epic {epic_slug} {epic_name}",
+        project.label()
+    );
+    let left = epic["projects"]["nodes"].as_array().map_or(0, |n| {
+        n.iter()
+            .filter(|p| p["id"].as_str() != Some(&project.id))
+            .count()
+    });
+    if left == 0 {
+        out.push_str(&format!(
+            "\n  ⚠ epic {epic_slug} has no project left: `lql epic link {epic_slug} <PROJECT>` gives it one"
+        ));
+    }
+    Ok(out)
+}
+
+/// `lql epic create --project`: a new epic over an existing project. Every
+/// check runs before the epic is created; if the link fails, the epic is
+/// rolled back (the existing project is never touched).
+fn create_epic_with_project(
+    client: &dyn GraphQLClient,
+    title: &str,
+    body: Option<&str>,
+    project_ref: &str,
+    mode: crate::domain::epic_link::LinkMode,
+) -> Result<Value, String> {
+    let project = find_project_links(client, project_ref)?;
+    let plan = plan_project_link(&project, None, mode)?;
+    let summary = shared_summary(&project, &plan)?;
+
+    let data = client.query(
+        crate::queries::INITIATIVE_CREATE_MUTATION,
+        serde_json::json!({"input": build_initiative_input(title, body)}),
+    )?;
+    if data["initiativeCreate"]["success"].as_bool() != Some(true) {
+        return Err("Failed to create epic.".to_string());
+    }
+    let mut epic = data["initiativeCreate"]["initiative"].clone();
+    let epic_id = epic["id"].as_str().ok_or("Epic has no id")?.to_string();
+    let epic_slug = epic["slugId"].as_str().unwrap_or(&epic_id).to_string();
+
+    if let Err(err) = link_project(client, &epic_id, &project.id) {
+        return Err(match delete_initiative(client, &epic_id) {
+            Ok(()) => format!(
+                "Linking project {} failed: {err}. Rolled back epic {epic_slug}.",
+                project.label()
+            ),
+            Err(rollback) => format!(
+                "Linking project {} failed: {err}. WARNING: could not roll back epic {epic_slug}: {rollback}",
+                project.label()
+            ),
+        });
+    }
+    let mut lines = vec![format!(
+        "✓ {epic_slug} created and linked to project {}",
+        project.label()
+    )];
+    finish_link(client, &project, &plan, summary, &mut lines)?;
+    for line in lines.iter().skip(1) {
+        eprintln!("{line}");
+    }
+    epic["projects"] = serde_json::json!({"nodes": [project.node()]});
+    Ok(epic)
+}
+
 /// Deletes an initiative — used to roll back a partially-created epic.
 fn delete_initiative(client: &dyn GraphQLClient, initiative_id: &str) -> Result<(), String> {
     let data = client.query(
@@ -2262,5 +2608,225 @@ mod tests {
         });
         let id = require_backing_project_id(&epic, "pre-locale").unwrap();
         assert_eq!(id, "project-uuid");
+    }
+
+    // ===================================================================
+    // `epic link` / `epic unlink` / `epic create --project`
+    // (before these, reusing a project needed three `lql raw` mutations).
+    // ===================================================================
+
+    use crate::domain::epic_link::LinkMode;
+
+    fn epic_ref(s: &str) -> crate::domain::ids::EpicRef {
+        s.parse().unwrap()
+    }
+
+    fn projects_of(fake: &FakeLinear, epic_slug: &str) -> Vec<String> {
+        let s = fake.state.borrow();
+        s.initiatives
+            .iter()
+            .find(|i| i.slug == epic_slug)
+            .unwrap()
+            .projects
+            .clone()
+    }
+
+    fn slug_of_project(fake: &FakeLinear, id: &str) -> String {
+        let s = fake.state.borrow();
+        s.projects.iter().find(|p| p.id == id).unwrap().slug.clone()
+    }
+
+    /// An epic with no project, as `initiativeCreate` leaves it.
+    fn bare_epic(fake: &FakeLinear, name: &str) -> String {
+        let (slug, project) = fake.add_epic(name);
+        let mut s = fake.state.borrow_mut();
+        s.initiatives
+            .iter_mut()
+            .for_each(|i| i.projects.retain(|p| p != &project));
+        s.projects.retain(|p| p.id != project);
+        slug
+    }
+
+    #[test]
+    fn test_link_free_project() {
+        let fake = FakeLinear::new();
+        let epic = bare_epic(&fake, "CRM exit");
+        let project = fake.add_project("CRM exit");
+        let out = link_output(&fake, &epic_ref(&epic), "crm exit", LinkMode::Exclusive).unwrap();
+        assert_eq!(projects_of(&fake, &epic), [project]);
+        assert!(out.starts_with("✓ project CRM exit"), "{out}");
+        assert!(out.contains(&format!("linked to epic {epic}")), "{out}");
+        assert_eq!(
+            fake.calls(),
+            [
+                "initiativeByRef",
+                "projectLinks",
+                "initiativeToProjectCreate"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_link_refuses_a_project_of_another_epic_and_changes_nothing() {
+        let fake = FakeLinear::new();
+        let (old, project) = fake.add_epic("Old plan");
+        let new = bare_epic(&fake, "New plan");
+        let slug = slug_of_project(&fake, &project);
+        let err = link_output(&fake, &epic_ref(&new), &slug, LinkMode::Exclusive).unwrap_err();
+        assert!(err.contains(&format!("{old} (Old plan)")), "{err}");
+        assert!(err.contains("--move"), "{err}");
+        assert_eq!(fake.mutation_count(), 0);
+        assert_eq!(projects_of(&fake, &old), [project]);
+    }
+
+    #[test]
+    fn test_link_move_links_first_then_unlinks_the_old_epic() {
+        let fake = FakeLinear::new();
+        let (old, project) = fake.add_epic("Old plan");
+        let new = bare_epic(&fake, "New plan");
+        let url = format!(
+            "https://linear.app/ws/project/old-plan-{}",
+            slug_of_project(&fake, &project)
+        );
+        let out = link_output(&fake, &epic_ref(&new), &url, LinkMode::Move).unwrap();
+        assert_eq!(projects_of(&fake, &new), [project]);
+        assert!(projects_of(&fake, &old).is_empty());
+        assert!(out.contains(&format!("removed from epic {old}")), "{out}");
+        let calls = fake.calls();
+        let create = calls.iter().position(|c| c == "initiativeToProjectCreate");
+        let delete = calls.iter().position(|c| c == "initiativeToProjectDelete");
+        assert!(create < delete && delete.is_some(), "{calls:?}");
+    }
+
+    #[test]
+    fn test_link_shared_keeps_both_marks_the_project_and_lint_accepts_it() {
+        let fake = FakeLinear::new();
+        let (old, project) = fake.add_epic("Old plan");
+        let new = bare_epic(&fake, "New plan");
+        fake.add_issue("i", Some(&project), 1.0);
+        let slug = slug_of_project(&fake, &project);
+        link_output(&fake, &epic_ref(&new), &slug, LinkMode::Shared).unwrap();
+        assert_eq!(projects_of(&fake, &old), std::slice::from_ref(&project));
+        assert_eq!(projects_of(&fake, &new), std::slice::from_ref(&project));
+        let summary = fake.state.borrow().projects[0].description.clone();
+        assert_eq!(summary.as_deref(), Some("[shared-epic]"));
+        let (out, clean) = lint_output(&fake, &EpicLintOpts { json: false }).unwrap();
+        assert!(clean, "{out}");
+    }
+
+    #[test]
+    fn test_lint_reports_a_project_linked_to_two_epics() {
+        let fake = FakeLinear::new();
+        let (old, project) = fake.add_epic("Old plan");
+        let new = bare_epic(&fake, "New plan");
+        fake.add_issue("i", Some(&project), 1.0);
+        fake.state
+            .borrow_mut()
+            .initiatives
+            .iter_mut()
+            .for_each(|i| {
+                if i.slug == new {
+                    i.projects.push(project.clone());
+                }
+            });
+        let (out, clean) = lint_output(&fake, &EpicLintOpts { json: false }).unwrap();
+        assert!(!clean);
+        let slug = slug_of_project(&fake, &project);
+        let (a, b) = if old < new {
+            (&old, &new)
+        } else {
+            (&new, &old)
+        };
+        assert!(
+            out.contains(&format!(
+                "shared-project    {slug} Old plan: epics {a}, {b}"
+            )),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn test_link_already_linked_writes_nothing() {
+        let fake = FakeLinear::new();
+        let (epic, project) = fake.add_epic("Plan");
+        let slug = slug_of_project(&fake, &project);
+        let out = link_output(&fake, &epic_ref(&epic), &slug, LinkMode::Exclusive).unwrap();
+        assert!(out.contains("already in epic"), "{out}");
+        assert_eq!(fake.mutation_count(), 0);
+    }
+
+    #[test]
+    fn test_link_ambiguous_project_name_lists_the_slugs() {
+        let fake = FakeLinear::new();
+        let epic = bare_epic(&fake, "Plan");
+        let a = fake.add_project("Twin");
+        let b = fake.add_project("twin");
+        let err = link_output(&fake, &epic_ref(&epic), "Twin", LinkMode::Exclusive).unwrap_err();
+        assert!(err.contains(&slug_of_project(&fake, &a)), "{err}");
+        assert!(err.contains(&slug_of_project(&fake, &b)), "{err}");
+        assert_eq!(fake.mutation_count(), 0);
+        let err = link_output(&fake, &epic_ref(&epic), "Nope", LinkMode::Exclusive).unwrap_err();
+        assert!(err.contains("not found"), "{err}");
+    }
+
+    #[test]
+    fn test_unlink_removes_the_link_and_keeps_the_project() {
+        let fake = FakeLinear::new();
+        let (epic, project) = fake.add_epic("Plan");
+        let slug = slug_of_project(&fake, &project);
+        let out = unlink_output(&fake, &epic_ref(&epic), &slug).unwrap();
+        assert!(projects_of(&fake, &epic).is_empty());
+        assert_eq!(fake.state.borrow().projects.len(), 1);
+        assert!(out.contains(&format!("removed from epic {epic}")), "{out}");
+        assert!(out.contains("no project left"), "{out}");
+        // Unlinking again: not in that epic, nothing written.
+        let before = fake.mutation_count();
+        let err = unlink_output(&fake, &epic_ref(&epic), &slug).unwrap_err();
+        assert!(err.contains("in no epic"), "{err}");
+        assert_eq!(fake.mutation_count(), before);
+    }
+
+    #[test]
+    fn test_create_with_existing_project_creates_no_project() {
+        let fake = FakeLinear::new();
+        let project = fake.add_project("CRM exit");
+        let epic =
+            create_epic_with_project(&fake, "CRM exit", None, "CRM exit", LinkMode::Exclusive)
+                .unwrap();
+        let s = fake.state.borrow();
+        assert_eq!(s.projects.len(), 1, "no duplicate project");
+        assert_eq!(s.initiatives[0].projects, std::slice::from_ref(&project));
+        assert_eq!(epic["projects"]["nodes"][0]["id"], project.as_str());
+        assert!(!fake.calls().contains(&"projectCreate".to_string()));
+    }
+
+    #[test]
+    fn test_create_with_project_of_another_epic_fails_before_creating() {
+        let fake = FakeLinear::new();
+        let (old, project) = fake.add_epic("Old plan");
+        let slug = slug_of_project(&fake, &project);
+        let err =
+            create_epic_with_project(&fake, "New", None, &slug, LinkMode::Exclusive).unwrap_err();
+        assert!(err.contains(&old) && err.contains("--move"), "{err}");
+        assert_eq!(fake.mutation_count(), 0);
+        assert_eq!(fake.state.borrow().initiatives.len(), 1);
+
+        let epic = create_epic_with_project(&fake, "New", None, &slug, LinkMode::Move).unwrap();
+        let new = epic["slugId"].as_str().unwrap().to_string();
+        assert_eq!(projects_of(&fake, &new), [project]);
+        assert!(projects_of(&fake, &old).is_empty());
+    }
+
+    #[test]
+    fn test_create_with_project_rolls_back_the_epic_when_link_fails() {
+        let fake = FakeLinear::new();
+        fake.add_project("P");
+        fake.fault("initiativeToProjectCreate", Fault::Reject);
+        let err =
+            create_epic_with_project(&fake, "New", None, "P", LinkMode::Exclusive).unwrap_err();
+        assert!(err.contains("Rolled back"), "{err}");
+        let s = fake.state.borrow();
+        assert!(s.initiatives.is_empty());
+        assert_eq!(s.projects.len(), 1, "the existing project is never deleted");
     }
 }

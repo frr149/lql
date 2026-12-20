@@ -502,6 +502,7 @@ query ListInitiatives($filter: InitiativeFilter, $first: Int, $orderBy: Paginati
           id
           name
           slugId
+          description
           teams(first: 3) {
             nodes {
               key
@@ -638,6 +639,42 @@ mutation LinkInitiativeProject($input: InitiativeToProjectCreateInput!) {
     success
     initiativeToProject {
       id
+    }
+  }
+}
+"#;
+
+/// Desenlazar project de epic (por id del enlace `InitiativeToProject`)
+pub const INITIATIVE_TO_PROJECT_DELETE_MUTATION: &str = r#"
+mutation UnlinkInitiativeProject($id: String!) {
+  initiativeToProjectDelete(id: $id) {
+    success
+  }
+}
+"#;
+
+/// Project candidato por slugId / UUID / nombre, con los epics de los que
+/// cuelga (enlaces `InitiativeToProject`, para `epic link`/`unlink`).
+/// `first: 10` para detectar nombres ambiguos en vez de tomar el primero.
+pub const PROJECT_LINKS_QUERY: &str = r#"
+query ProjectLinks($filter: ProjectFilter) {
+  projects(filter: $filter, first: 10) {
+    nodes {
+      id
+      slugId
+      name
+      description
+      url
+      initiativeToProjects(first: 25) {
+        nodes {
+          id
+          initiative {
+            id
+            slugId
+            name
+          }
+        }
+      }
     }
   }
 }

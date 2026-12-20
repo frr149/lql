@@ -75,6 +75,8 @@ pub struct FakeProject {
     pub name: String,
     pub teams: Vec<String>,
     pub status_type: String,
+    /// Short summary (Linear `description`).
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -268,6 +270,7 @@ impl FakeLinear {
                         name: p["name"].as_str().unwrap().into(),
                         teams: vec![key.clone()],
                         status_type: "started".into(),
+                        description: None,
                     });
                 }
             }
@@ -329,6 +332,7 @@ impl FakeLinear {
             name: name.into(),
             teams: vec![TEAM.into()],
             status_type: "started".into(),
+            description: None,
         });
         id
     }
@@ -413,6 +417,11 @@ impl FakeLinear {
     }
 }
 
+/// Id of the fake `InitiativeToProject` link between an initiative and a project.
+fn link_id(initiative: &str, project: &str) -> String {
+    format!("itp:{initiative}|{project}")
+}
+
 fn is_mutation_root(root: &str) -> bool {
     [
         "issueCreate",
@@ -428,6 +437,7 @@ fn is_mutation_root(root: &str) -> bool {
         "projectDelete",
         "projectUpdate",
         "initiativeToProjectCreate",
+        "initiativeToProjectDelete",
         "issueLabelCreate",
         "issueLabelDelete",
         "fileUpload",
@@ -462,6 +472,11 @@ fn root_of(query: &str) -> Option<&'static str> {
             q::INITIATIVE_TO_PROJECT_CREATE_MUTATION,
             "initiativeToProjectCreate",
         ),
+        (
+            q::INITIATIVE_TO_PROJECT_DELETE_MUTATION,
+            "initiativeToProjectDelete",
+        ),
+        (q::PROJECT_LINKS_QUERY, "projectLinks"),
         (q::LABEL_CREATE_MUTATION, "issueLabelCreate"),
         (q::LABEL_DELETE_MUTATION, "issueLabelDelete"),
         (q::VIEWER_QUERY, "viewer"),
@@ -902,6 +917,7 @@ impl FakeLinear {
                     name: input["name"].as_str().unwrap_or("").into(),
                     teams: vec![TEAM.into()],
                     status_type: "planned".into(),
+                    description: input["description"].as_str().map(Into::into),
                 });
                 Ok(json!({"projectCreate": {"success": true, "project": {
                     "id": id, "name": input["name"], "slugId": slug,
@@ -918,12 +934,65 @@ impl FakeLinear {
                 let mut s = self.state.borrow_mut();
                 let ini = input["initiativeId"].as_str().unwrap_or("").to_string();
                 let pid = input["projectId"].as_str().unwrap_or("").to_string();
-                if let Some(i) = s.initiatives.iter_mut().find(|i| i.id == ini) {
-                    i.projects.push(pid);
+                let Some(i) = s.initiatives.iter_mut().find(|i| i.id == ini) else {
+                    return Err("Linear API error: Entity not found".into());
+                };
+                if !i.projects.contains(&pid) {
+                    i.projects.push(pid.clone());
                 }
                 Ok(
-                    json!({"initiativeToProjectCreate": {"success": true, "initiativeToProject": {"id": "link-1"}}}),
+                    json!({"initiativeToProjectCreate": {"success": true, "initiativeToProject": {"id": link_id(&ini, &pid)}}}),
                 )
+            }
+            "initiativeToProjectDelete" => {
+                let id = vars["id"].as_str().unwrap_or("");
+                let (ini, pid) = id
+                    .strip_prefix("itp:")
+                    .and_then(|r| r.split_once('|'))
+                    .ok_or("Linear API error: Entity not found")?;
+                let mut s = self.state.borrow_mut();
+                let i = s
+                    .initiatives
+                    .iter_mut()
+                    .find(|i| i.id == ini && i.projects.iter().any(|p| p == pid))
+                    .ok_or("Linear API error: Entity not found")?;
+                i.projects.retain(|p| p != pid);
+                Ok(json!({"initiativeToProjectDelete": {"success": true}}))
+            }
+            "projectLinks" => {
+                let s = self.state.borrow();
+                let ors = vars["filter"]["or"].as_array().cloned().unwrap_or_default();
+                let hit = |p: &FakeProject| {
+                    ors.iter().any(|o| {
+                        o["slugId"]["eq"].as_str() == Some(p.slug.as_str())
+                            || o["id"]["eq"].as_str() == Some(p.id.as_str())
+                            || o["name"]["eqIgnoreCase"]
+                                .as_str()
+                                .is_some_and(|n| n.to_lowercase() == p.name.to_lowercase())
+                    })
+                };
+                let nodes: Vec<Value> = s
+                    .projects
+                    .iter()
+                    .filter(|p| hit(p))
+                    .take(10)
+                    .map(|p| {
+                        let links: Vec<Value> = s
+                            .initiatives
+                            .iter()
+                            .filter(|i| i.projects.contains(&p.id))
+                            .map(|i| {
+                                json!({"id": link_id(&i.id, &p.id),
+                                "initiative": {"id": i.id, "slugId": i.slug, "name": i.name}})
+                            })
+                            .collect();
+                        json!({"id": p.id, "slugId": p.slug, "name": p.name,
+                               "description": p.description,
+                               "url": format!("https://linear.example/project/{}", p.slug),
+                               "initiativeToProjects": {"nodes": links}})
+                    })
+                    .collect();
+                Ok(json!({"projects": {"nodes": nodes}}))
             }
             "initiativeUpdate" => {
                 let id = vars["id"].as_str().unwrap_or("").to_string();
@@ -959,6 +1028,9 @@ impl FakeLinear {
                 };
                 if let Some(n) = input["name"].as_str() {
                     p.name = n.into();
+                }
+                if let Some(d) = input["description"].as_str() {
+                    p.description = Some(d.into());
                 }
                 if let Some(st) = input["statusId"].as_str() {
                     // Fake status ids are "project-status-<type>".
@@ -1110,6 +1182,7 @@ impl FakeLinear {
                     .iter()
                     .filter_map(|pid| s.projects.iter().find(|p| &p.id == pid))
                     .map(|p| json!({"id": p.id, "name": p.name, "slugId": p.slug,
+                                    "description": p.description,
                                     "url": format!("https://linear.example/project/{}", p.slug),
                                     "status": {"type": p.status_type},
                                     "teams": {"nodes": p.teams.iter().map(|t| json!({"key": t})).collect::<Vec<_>>()}}))

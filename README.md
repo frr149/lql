@@ -197,6 +197,11 @@ lql relate PROD-42 blocked-by PROD-41
 lql epic list
 lql epic create "Pre-locale ETL rework" --team PROD -d "Short summary"
 lql epic create "Pre-locale ETL rework" --description-file epic.md     # long body
+lql epic create "CRM exit" --project "CRM exit"                         # reuse an existing project (no new one)
+lql epic link crm-exit-a1b2c3d4e5f6 "CRM exit"                         # link an existing project to an epic
+lql epic link crm-exit-a1b2c3d4e5f6 "CRM exit" --move                  # …taking it out of its previous epic
+lql epic link crm-exit-a1b2c3d4e5f6 "CRM exit" --shared                # …or keeping it in both on purpose
+lql epic unlink old-plan-d9994a56fc60 "CRM exit"                       # take a project out of an epic
 lql epic view pre-locale-d9994a56fc60                                  # also exposes the backing project id/url
 lql epic check "Pre-locale ETL rework"                                 # by slugId, UUID, URL or name (any case)
 lql epic lint                                                          # problems in all epics (exit 1 if any); --json
@@ -204,6 +209,12 @@ lql epic add pre-locale-d9994a56fc60 PROD-42 PROD-43                   # assign 
 lql epic update pre-locale-d9994a56fc60 --description-file plan-v2.md  # rewrite long body
 lql epic update pre-locale-d9994a56fc60 --summary "Now shipping in Q3" --target-date 2026-09-30
 lql epic comment pre-locale-d9994a56fc60 "Phase 1 done — moving to ETL backfill"
+
+# A project normally hangs from one epic. If it is already in another epic,
+# `epic link` / `epic create --project` refuse and name that epic: pass --move
+# to move it, or --shared to keep it in several epics on purpose. --shared adds
+# "[shared-epic]" to the project summary; `epic lint` reports any project in
+# two or more epics without that marker (shared-project).
 
 # Projects (the underlying Linear projects; useful when an epic has its own project surface)
 lql project view "Bastidor v1.0"                                       # by name, slugId, or UUID

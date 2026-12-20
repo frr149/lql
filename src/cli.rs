@@ -1,3 +1,4 @@
+use crate::domain::epic_link::LinkMode;
 use crate::domain::ids::IssueKey;
 use crate::order::Target;
 use clap::{Args, Parser, Subcommand};
@@ -440,7 +441,7 @@ pub struct EpicOpts {
 
 #[derive(Subcommand, Debug)]
 pub enum EpicAction {
-    /// Create a new epic
+    /// Create a new epic, with a new backing project or an existing one (--project)
     Create(EpicCreateOpts),
     /// List epics
     List(EpicListOpts),
@@ -448,6 +449,10 @@ pub enum EpicAction {
     View(EpicViewOpts),
     /// Assign issues to an epic
     Add(EpicAddOpts),
+    /// Link an existing project to an epic (--move takes it out of its other epic)
+    Link(EpicLinkOpts),
+    /// Take a project out of an epic (the project and its issues stay)
+    Unlink(EpicUnlinkOpts),
     /// Update an existing epic (title, body, summary, target date)
     Update(EpicUpdateOpts),
     /// Add a comment to an epic (initiative + backing project, if any)
@@ -458,8 +463,53 @@ pub enum EpicAction {
     Check(EpicCheckOpts),
     /// Find problems in the names and structure of all epics (exit 1 if any):
     /// repeated names, blank names, open epics without project or issues,
-    /// unnamed projects, epics titled as retired but still open
+    /// unnamed projects, epics titled as retired but still open,
+    /// projects in several epics (unless marked with --shared)
     Lint(EpicLintOpts),
+}
+
+/// What to do when the project already belongs to another epic. With neither
+/// flag, lql refuses and names that epic.
+#[derive(Args, Debug, Clone, Default)]
+pub struct LinkModeArgs {
+    /// If the project is in another epic, take it out of that epic
+    #[arg(long = "move", conflicts_with = "shared")]
+    pub move_: bool,
+    /// If the project is in another epic, keep it in both on purpose
+    /// (adds [shared-epic] to its summary, so `epic lint` accepts it)
+    #[arg(long)]
+    pub shared: bool,
+}
+
+impl LinkModeArgs {
+    pub fn mode(&self) -> LinkMode {
+        match (self.move_, self.shared) {
+            (true, _) => LinkMode::Move,
+            (_, true) => LinkMode::Shared,
+            _ => LinkMode::Exclusive,
+        }
+    }
+}
+
+#[derive(Parser, Debug)]
+pub struct EpicLinkOpts {
+    /// Epic ID (slugId, UUID, name, or Linear URL)
+    pub epic_id: crate::domain::ids::EpicRef,
+
+    /// Project (slugId, UUID, name, or Linear URL)
+    pub project: String,
+
+    #[command(flatten)]
+    pub link_mode: LinkModeArgs,
+}
+
+#[derive(Parser, Debug)]
+pub struct EpicUnlinkOpts {
+    /// Epic ID (slugId, UUID, name, or Linear URL)
+    pub epic_id: crate::domain::ids::EpicRef,
+
+    /// Project (slugId, UUID, name, or Linear URL)
+    pub project: String,
 }
 
 #[derive(Parser, Debug)]
@@ -568,8 +618,15 @@ pub struct EpicCreateOpts {
     pub description_file: Option<String>,
 
     /// Team(s) for the epic backing project (comma-separated)
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, value_delimiter = ',', conflicts_with = "project")]
     pub team: Option<Vec<String>>,
+
+    /// Use this existing project (slugId, UUID, name, or URL) instead of creating one
+    #[arg(long, required_if_eq_any = [("move_", "true"), ("shared", "true")])]
+    pub project: Option<String>,
+
+    #[command(flatten)]
+    pub link_mode: LinkModeArgs,
 
     /// Output as JSON
     #[arg(long)]
@@ -807,7 +864,7 @@ pub fn command_prefers_machine_mode(command: &Command) -> bool {
             EpicAction::Create(create) => create.json,
             EpicAction::List(list) => list.json,
             EpicAction::View(view) => view.json,
-            EpicAction::Add(_) => false,
+            EpicAction::Add(_) | EpicAction::Link(_) | EpicAction::Unlink(_) => false,
             EpicAction::Update(update) => update.json,
             EpicAction::Lint(lint) => lint.json,
             EpicAction::Comment(_) | EpicAction::Move(_) | EpicAction::Check(_) => false,
@@ -1690,6 +1747,64 @@ mod tests {
         } else {
             panic!("Expected Epic command");
         }
+    }
+
+    fn epic_action(args: &[&str]) -> Result<EpicAction, String> {
+        let mut full = vec!["lql", "epic"];
+        full.extend_from_slice(args);
+        match Cli::try_parse_from(full)
+            .map_err(|e| e.to_string())?
+            .command
+        {
+            Command::Epic(opts) => Ok(opts.action),
+            other => panic!("Expected Epic command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_epic_create_without_project_keeps_creating_one() {
+        let Ok(EpicAction::Create(c)) = epic_action(&["create", "CRM exit"]) else {
+            panic!("Expected EpicAction::Create");
+        };
+        assert_eq!(c.project, None);
+        assert_eq!(c.link_mode.mode(), LinkMode::Exclusive);
+    }
+
+    #[test]
+    fn test_epic_create_with_existing_project_and_modes() {
+        let Ok(EpicAction::Create(c)) =
+            epic_action(&["create", "CRM exit", "--project", "CRM exit", "--move"])
+        else {
+            panic!("Expected EpicAction::Create");
+        };
+        assert_eq!(c.project.as_deref(), Some("CRM exit"));
+        assert_eq!(c.link_mode.mode(), LinkMode::Move);
+        // --move/--shared only make sense with --project; --team does not.
+        assert!(epic_action(&["create", "T", "--move"]).is_err());
+        assert!(epic_action(&["create", "T", "--shared"]).is_err());
+        assert!(epic_action(&["create", "T", "--project", "P", "--team", "KC"]).is_err());
+        assert!(epic_action(&["create", "T", "--project", "P", "--move", "--shared"]).is_err());
+    }
+
+    #[test]
+    fn test_epic_link_and_unlink_parse() {
+        let Ok(EpicAction::Link(l)) = epic_action(&["link", "a1b2c3d4e5f6", "CRM exit"]) else {
+            panic!("Expected EpicAction::Link");
+        };
+        assert_eq!(l.epic_id.to_string(), "a1b2c3d4e5f6");
+        assert_eq!(l.project, "CRM exit");
+        assert_eq!(l.link_mode.mode(), LinkMode::Exclusive);
+        let Ok(EpicAction::Link(l)) = epic_action(&["link", "E", "P", "--shared"]) else {
+            panic!("Expected EpicAction::Link");
+        };
+        assert_eq!(l.link_mode.mode(), LinkMode::Shared);
+        assert!(epic_action(&["link", "E", "P", "--move", "--shared"]).is_err());
+        assert!(epic_action(&["link", "E"]).is_err());
+        let Ok(EpicAction::Unlink(u)) = epic_action(&["unlink", "E", "P"]) else {
+            panic!("Expected EpicAction::Unlink");
+        };
+        assert_eq!((u.epic_id.to_string(), u.project), ("E".into(), "P".into()));
+        assert!(epic_action(&["unlink", "E", "P", "--move"]).is_err());
     }
 
     #[test]

@@ -22,6 +22,8 @@ pub struct EpicFacts {
 pub struct ProjectFacts {
     pub slug: String,
     pub name: String,
+    /// Its summary carries the shared marker: several epics on purpose.
+    pub shared: bool,
 }
 
 /// One problem. Ordered so the report does not depend on the input order.
@@ -43,6 +45,13 @@ pub enum EpicProblem {
     },
     /// Open, has projects, and none of them has an issue.
     NoIssues { slug: String, name: String },
+    /// A project that hangs from two or more epics, without the shared
+    /// marker in its summary.
+    SharedProject {
+        project: String,
+        name: String,
+        slugs: Vec<String>,
+    },
     /// Titled as retired («[CONSOLIDADO…», «[SUSTITUIDO…», «…no usar») but open.
     RetiredButOpen {
         slug: String,
@@ -66,6 +75,16 @@ impl EpicProblem {
                 project,
             } => format!("unnamed-project   {slug} {name} (project {project})"),
             EpicProblem::NoIssues { slug, name } => format!("no-issues         {slug} {name}"),
+            EpicProblem::SharedProject {
+                project,
+                name,
+                slugs,
+            } => format!(
+                "shared-project    {project} {name}: epics {} \
+                 (fix: lql epic link <EPIC> {project} --move; \
+                 if intended: lql epic link <EPIC> {project} --shared)",
+                slugs.join(", ")
+            ),
             EpicProblem::RetiredButOpen { slug, name, status } => {
                 format!("retired-but-open  {slug} {name} [{}]", status.api_name())
             }
@@ -93,6 +112,7 @@ impl EpicFacts {
             projects.push(ProjectFacts {
                 slug: p["slugId"].as_str().unwrap_or("").to_string(),
                 name: p["name"].as_str().unwrap_or("").to_string(),
+                shared: crate::domain::epic_link::has_shared_marker(p["description"].as_str()),
             });
             issues += p["issueCount"]
                 .as_u64()
@@ -145,6 +165,33 @@ pub fn lint(epics: &[EpicFacts]) -> Vec<EpicProblem> {
             .min()
             .unwrap_or_default();
         out.push(EpicProblem::DuplicateName { name, slugs });
+    }
+
+    // Project slug → (name, epics it hangs from, marked as shared).
+    let mut by_project: BTreeMap<&str, (&str, Vec<String>, bool)> = BTreeMap::new();
+    for e in epics {
+        for p in e.projects.iter().filter(|p| !p.slug.is_empty()) {
+            let entry =
+                by_project
+                    .entry(p.slug.as_str())
+                    .or_insert((p.name.as_str(), Vec::new(), false));
+            // The smallest spelling, so the report does not depend on order.
+            entry.0 = entry.0.min(p.name.as_str());
+            if !entry.1.contains(&e.slug) {
+                entry.1.push(e.slug.clone());
+            }
+            entry.2 |= p.shared;
+        }
+    }
+    for (project, (name, mut slugs, shared)) in by_project {
+        if slugs.len() > 1 && !shared {
+            slugs.sort();
+            out.push(EpicProblem::SharedProject {
+                project: project.to_string(),
+                name: name.to_string(),
+                slugs,
+            });
+        }
     }
 
     for e in epics {
@@ -200,6 +247,7 @@ mod tests {
             projects: vec![ProjectFacts {
                 slug: format!("p-{slug}"),
                 name: "P".into(),
+                shared: false,
             }],
             issues: 3,
         }
@@ -326,6 +374,43 @@ mod tests {
         assert!(EpicFacts::from_node(&uncounted).is_err());
     }
 
+    #[test]
+    fn test_project_in_two_epics_is_reported_unless_marked() {
+        let a = epic("aaa", "A");
+        let mut b = epic("bbb", "B");
+        b.projects.push(a.projects[0].clone());
+        assert_eq!(
+            lint(&[b.clone(), a.clone()]),
+            [EpicProblem::SharedProject {
+                project: "p-aaa".into(),
+                name: "P".into(),
+                slugs: vec!["aaa".into(), "bbb".into()],
+            }]
+        );
+        let line = lint(&[a.clone(), b.clone()])[0].line();
+        assert!(
+            line.contains("--move") && line.contains("--shared"),
+            "{line}"
+        );
+        // Marked as shared on purpose: not a problem.
+        let mut a = a;
+        a.projects[0].shared = true;
+        b.projects[1].shared = true;
+        assert_eq!(lint(&[a, b]), []);
+    }
+
+    #[test]
+    fn test_from_node_reads_the_shared_marker() {
+        let node = serde_json::json!({"slugId": "aaa", "name": "E", "status": "Active",
+            "projects": {"nodes": [{"slugId": "p1", "name": "P", "issueCount": 2,
+                                    "description": "CRM [shared-epic]"},
+                                   {"slugId": "p2", "name": "Q", "issueCount": 1,
+                                    "description": null}]}});
+        let e = EpicFacts::from_node(&node).unwrap();
+        assert!(e.projects[0].shared);
+        assert!(!e.projects[1].shared);
+    }
+
     fn arb_epic() -> impl Strategy<Value = EpicFacts> {
         (
             0usize..6,
@@ -344,8 +429,10 @@ mod tests {
                 status,
                 projects: (0..projects)
                     .map(|i| ProjectFacts {
-                        slug: format!("p{n}{i}"),
+                        // Few slugs, so some projects hang from several epics.
+                        slug: format!("p{}", (n + i) % 3),
                         name: if i == 1 { String::new() } else { "P".into() },
+                        shared: false,
                     })
                     .collect(),
                 issues,
