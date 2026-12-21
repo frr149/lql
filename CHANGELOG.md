@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0](https://github.com/frr149/lql/releases/tag/v1.12.0) - 2026-12-21
+
+### Added
+
+- `lql epic link <EPIC> <PROJECT>` and `lql epic unlink <EPIC> <PROJECT>` attach
+  an existing project to an epic or detach it. A project already in another epic
+  is refused, naming that epic; `--move` takes it out of the other epics,
+  `--shared` keeps it in both and marks its summary with `[shared-epic]`.
+- `lql epic create <TITLE> --project <PROJECT>` creates the epic around an
+  existing project instead of creating a new one (same `--move`/`--shared`).
+- `lql epic lint` reports `shared-project`: a project in more than one epic
+  without the `[shared-epic]` marker.
+
 ## [1.11.1](https://github.com/frr149/lql/releases/tag/v1.11.1) - 2026-12-12
 
 ### Security
