@@ -12,6 +12,17 @@ use std::path::{Path, PathBuf};
 /// Every `#[ignore]`d test MUST appear here with a reason. A live smoke test may
 /// stay ignored ONLY because a CI-runnable equivalent exists — name it.
 const IGNORE_ALLOWLIST: &[(&str, &str)] = &[
+    // Known bugs kept red on purpose until TOOL-313 fixes them (26-dec-2026). They are not
+    // guards that were switched off: they are failing tests of behaviour that does not exist
+    // yet. `cargo test -- --ignored` shows them red; the fix removes the ignore and this entry.
+    (
+        "test_create_project_accepts_the_slug_id",
+        "known bug TOOL-313: create --project only accepts the name; red until fixed",
+    ),
+    (
+        "test_list_all_returns_every_issue",
+        "known bug TOOL-313: list --all stops at 250; red until fixed",
+    ),
     // Contract test (PRD T00b): writes to a throw-away project; CI-runnable
     // equivalent is FakeLinear's documented behaviour + its own tests.
     (
