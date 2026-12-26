@@ -584,6 +584,27 @@ mod tests {
         out.split_whitespace().nth(1).unwrap().to_string()
     }
 
+    // Known bug, kept red on purpose (run with `cargo test -- --ignored`). 26-dec-2026: `lql create --project
+    // 02e84154f4e1` failed with «Project not found» while `lql epic link` takes a slugId, UUID, name or URL.
+    // `create --project` must accept the same references as the rest of lql.
+    #[test]
+    #[ignore = "BUG TOOL-313: create --project only accepts the project name"]
+    fn test_create_project_accepts_the_slug_id() {
+        let fake = FakeLinear::new();
+        let id = fake.add_project("Some project");
+        let slug = fake
+            .state
+            .borrow()
+            .projects
+            .iter()
+            .find(|p| p.id == id)
+            .unwrap()
+            .slug
+            .clone();
+        let out = run_create(&fake, &["X", "--project", &slug]);
+        assert!(out.is_ok(), "create --project <slugId> must work: {out:?}");
+    }
+
     // AX-16 (27-nov): eight issues created with --project went to the top
     // while the agent reported "at the end". Without flags, the end; and the
     // output says where, read back.

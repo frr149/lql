@@ -143,15 +143,9 @@ pub fn run(config: &Config, opts: &ListOpts) -> Result<(), String> {
         variables["orderBy"] = serde_json::json!(order_by);
     }
 
-    let data = client.query(crate::queries::ISSUES_QUERY, variables)?;
+    let issues_raw = query_issues(&client, variables, opts.all)?;
 
-    let issues_raw = data
-        .get("issues")
-        .and_then(|i| i.get("nodes"))
-        .and_then(|n| n.as_array())
-        .ok_or("Could not parse issues from response")?;
-
-    let issues = order_issues(issues_raw, sort);
+    let issues = order_issues(&issues_raw, sort);
 
     if opts.json {
         for issue in &issues {
@@ -165,6 +159,22 @@ pub fn run(config: &Config, opts: &ListOpts) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// The issues of one `ISSUES_QUERY`. BUG (TOOL-313, 26-dec-2026): `--all` asks for a single page of 250
+/// (Linear's maximum per page) and never follows `pageInfo`, so `_all` is ignored; see
+/// `test_list_all_returns_every_issue`.
+fn query_issues(
+    client: &dyn GraphQLClient,
+    variables: serde_json::Value,
+    _all: bool,
+) -> Result<Vec<serde_json::Value>, String> {
+    let data = client.query(crate::queries::ISSUES_QUERY, variables)?;
+    data.get("issues")
+        .and_then(|i| i.get("nodes"))
+        .and_then(|n| n.as_array())
+        .cloned()
+        .ok_or_else(|| "Could not parse issues from response".to_string())
 }
 
 /// `--canceled-since DATE`: canceled (or duplicate) issues canceled on or
@@ -208,6 +218,24 @@ pub(crate) fn order_issues(issues: &[serde_json::Value], sort: SortKey) -> Vec<&
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Known bug, kept red on purpose (run with `cargo test -- --ignored`). 26-dec-2026: `lql list --all-teams --all`
+    // stopped at 250 issues and its footer still said «may have more, use --all». `--all` must follow `pageInfo`.
+    #[test]
+    #[ignore = "BUG TOOL-313: list --all stops at one page of 250"]
+    fn test_list_all_returns_every_issue() {
+        let fake = crate::fake_linear::FakeLinear::new();
+        for n in 0..260 {
+            fake.add_issue(&format!("issue {n}"), None, f64::from(n));
+        }
+        let vars = serde_json::json!({"filter": {}, "first": 250});
+        let issues = query_issues(&fake, vars, true).unwrap();
+        assert_eq!(
+            issues.len(),
+            260,
+            "--all must return every issue, not one page"
+        );
+    }
 
     #[test]
     fn test_canceled_since_filter_matches_only_recent_cancellations() {
